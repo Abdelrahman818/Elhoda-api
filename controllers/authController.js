@@ -1,133 +1,47 @@
 const Users = require('../models/Users');
-const jwt = require('jsonwebtoken');
-const bcrypt = require('bcrypt');
-const cookie = require('cookie-parser');
 
-async function login(req, res) {
+async function syncUser(req, res) {
   try {
-    const { email, pwd } = req.body;
-    const normalizedEmail = email.toLowerCase().trim();
+    // req.user is populated by the authorizingUser middleware using the Firebase token
+    if (!req.user || !req.user.uid) {
+      return res.status(401).json({ successful: false, msg: "Unauthorized" });
+    }
 
-    // Escape special regex characters in email
-    const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const user = await Users.findOne({
-      email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
-    });
+    const { uid, email, name, picture } = req.user;
+
+    // Check if user exists by firebaseUid
+    let user = await Users.findOne({ firebaseUid: uid });
+    
+    // Fallback mapping: If user doesn't have firebaseUid but matches by email
+    if (!user && email) {
+      const normalizedEmail = email.toLowerCase().trim();
+      const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      user = await Users.findOne({ email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') } });
+      
+      if (user) {
+        // Link the existing user with the firebaseUid
+        user.firebaseUid = uid;
+        await user.save();
+      }
+    }
 
     if (!user) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'البريد الإلكتروني أو كلمة المرور غير صحيحة',
+      // Create new user if they don't exist
+      user = new Users({
+        firebaseUid: uid,
+        email: email ? email.toLowerCase().trim() : '',
+        name: name || email?.split('@')[0] || 'User',
       });
+      await user.save();
     }
-
-    const isMatch = await bcrypt.compare(pwd, user.pwd);
-    if (!isMatch) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'البريد الإلكتروني أو كلمة المرور غير صحيحة',
-      });
-    }
-
-    // Generate JWT with user id
-    const token = jwt.sign({ id: user._id }, process.env.TOKEN_SECRET_KEY, { expiresIn: '1w' });
-
-    // Set token in HttpOnly cookie
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'Strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 1 week
-    });
 
     return res.status(200).json({
       successful: true,
-      msg: 'تم تسجيل الدخول بنجاح',
+      msg: 'User synced successfully',
       data: user,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
-  }
-}
-
-async function signup(req, res) {
-  try {
-    const { name, email, pwd } = req.user;
-
-    // Normalize email (lowercase and trim)
-    const normalizedEmail = email.toLowerCase().trim();
-
-    // Check if user already exists (case-insensitive search)
-    // Escape special regex characters in email
-    const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const existingUser = await Users.findOne({
-      email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') }
-    });
-
-    // If user already exists, just log them in (they might be re-verifying)
-    if (existingUser) {
-      // Generate JWT with user id
-      const token = jwt.sign({ id: existingUser._id }, process.env.TOKEN_SECRET_KEY, { expiresIn: '1w' });
-
-      // Set token in HttpOnly cookie
-      res.cookie('token', token, {
-        httpOnly: true,
-        secure: false, // Changed for local http development
-        sameSite: 'Lax', // Changed from Strict for cross-origin local dev
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 1 week
-      });
-
-      return res.status(200).json({
-        successful: true,
-        msg: 'Account already verified. You are now logged in.',
-      });
-    }
-
-    // Hash the password
-    const salt = await bcrypt.genSalt(10);
-    const hashedPwd = await bcrypt.hash(pwd, salt);
-
-    // Save user to database (use normalized email)
-    const newUser = new Users({
-      name,
-      email: normalizedEmail,
-      pwd: hashedPwd,
-    });
-    try {
-      await newUser.save();
-    } catch (err) {
-      // Handle duplicate email error from MongoDB
-      if (err.code === 11000) {
-        return res.status(400).json({
-          successful: false,
-          msg: 'User with this email already exists',
-        });
-      }
-      return res.status(500).json({
-        successful: false,
-        msg: 'Error saving user to database',
-      });
-    }
-
-    // Generate JWT with only `id` in payload
-    const token = jwt.sign({ id: newUser._id }, process.env.TOKEN_SECRET_KEY, { expiresIn: '1w' });
-
-    // Set token in HttpOnly cookie
-    res.cookie('token', token, {
-      httpOnly: true,
-      secure: true,
-      sameSite: 'Strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 1 week
-    });
-
-    return res.status(201).json({
-      successful: true,
-      msg: 'User created successfully',
-    });
-  } catch (error) {
+    console.error("syncUser error:", error);
     return res.status(500).json({
       successful: false,
       msg: error.message,
@@ -136,47 +50,25 @@ async function signup(req, res) {
 }
 
 function logout(req, res) {
-  try {
-    res.cookie('token', '', {
-      httpOnly: true,
-      secure: false,
-      sameSite: 'Lax',
-      expires: new Date(0),
-    });
-    return res.status(200).json({
-      successful: true,
-      msg: 'logged out',
-    });
-  } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
-  }
+  // With Firebase Auth, the token is managed by the client.
+  // The backend just sends a success response.
+  return res.status(200).json({
+    successful: true,
+    msg: 'logged out',
+  });
 }
 
 async function getCurrentUser(req, res) {
   try {
-    const token = req.cookies?.token;
-    if (!token) {
+    // req.userId is set by the authorizingUser middleware
+    if (!req.userId) {
       return res.status(401).json({
         successful: false,
-        msg: 'No token provided',
+        msg: 'Unauthorized',
       });
     }
 
-    let userId;
-    try {
-      const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-      userId = payload.id;
-    } catch (err) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'Invalid or expired token',
-      });
-    }
-
-    const user = await Users.findById(userId).select('-pwd');
+    const user = await Users.findById(req.userId).select('-pwd');
     if (!user) {
       return res.status(404).json({
         successful: false,
@@ -197,8 +89,7 @@ async function getCurrentUser(req, res) {
 }
 
 module.exports = {
-  login,
-  signup,
+  syncUser,
   logout,
   getCurrentUser,
 }

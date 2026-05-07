@@ -1,84 +1,46 @@
 const Users = require('../models/Users');
-const jwt = require("jsonwebtoken");
+const admin = require('../firebase-admin'); // Import our initialized firebase-admin instance
 
-function verifyUser(req, res) {
-  try {
-    const { token } = req.params;
-
-    if (!token) {
-      return res.status(400).json({
-        successful: false,
-        msg: "Verification token is missing",
-      });
-    }
-
-    let decodedUser;
-    try {
-      decodedUser = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-    } catch (err) {
-      return res.status(401).json({
-        successful: false,
-        msg: "Invalid or expired token",
-      });
-    }
-
-    const newToken = jwt.sign(
-      { id: decodedUser.id },
-      process.env.TOKEN_SECRET_KEY,
-      { expiresIn: "7d" }
-    );
-
-    return res.status(200).json({
-      successful: true,
-      msg: "Email verified successfully",
-      token: newToken,
-    });
-
-  } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: "Internal server error",
-    });
-  }
+// Old email verification, Firebase handles this now.
+// Keeping export to avoid breaking other old routes that might depend on it, but it just calls next().
+function verifyUser(req, res, next) {
+  if (next) next();
 }
 
 async function authorizingUser(req, res, next) {
   try {
     let token = req.headers.authorization?.split(' ')[1];
     if (!token) {
-      token = req.cookies.token;
+      // In case they still send the cookie by accident or legacy code
+      token = req.cookies?.token;
     }
 
-    if (!token)
+    if (!token) {
       return res.status(401).json({
         successful: false,
         msg: 'No token provided',
       });
-
-    const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-    console.log('authorizingUser - Verified payload:', { id: payload.id, name: payload.name });
-
-    // Check if this is a signup verification token (has name, email, pwd)
-    // or a regular auth token (has id)
-    if (payload.name && payload.email && payload.pwd) {
-      // This is a signup verification token - extract full user data
-      req.user = {
-        name: payload.name,
-        email: payload.email,
-        pwd: payload.pwd,
-      };
-    } else if (payload.id) {
-      // This is a regular auth token - extract id
-      req.user = { id: payload.id };
-      req.userId = payload.id;
-      console.log('authorizingUser - Set req.userId:', req.userId);
-    } else {
-      return res.status(401).json({
-        successful: false,
-        msg: 'Invalid token format',
-      });
     }
 
+    // Verify Firebase ID Token
+    const decodedToken = await admin.auth().verifyIdToken(token);
+    req.user = decodedToken; // Assign decoded payload to req.user
+    
+    // Find corresponding user in DB
+    const user = await Users.findOne({ 
+      $or: [
+        { firebaseUid: decodedToken.uid }, 
+        { email: decodedToken.email }
+      ]
+    });
+
+    if (user) {
+      req.userId = user._id;
+      // also assign isAdmin logic if needed
+      req.isAdmin = user.isAdmin;
+    }
+
+    next();
   } catch (error) {
     console.error('authorizingUser - Error:', error.message);
     return res.status(401).json({
@@ -86,14 +48,13 @@ async function authorizingUser(req, res, next) {
       msg: 'invalid or expired token',
     });
   }
-  next();
 }
 
 async function verifyAdmin(req, res, next) {
   try {
     let token = req.headers.authorization?.split(' ')[1];
     if (!token) {
-      token = req.cookies.token;
+      token = req.cookies?.token;
     }
 
     if (!token) {
@@ -103,41 +64,56 @@ async function verifyAdmin(req, res, next) {
       });
     }
 
-    const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-    const user = await Users.findById(payload.id);
-    if (!(user.isAdmin || payload.isAdmin))
+    const decodedToken = await admin.auth().verifyIdToken(token);
+    const user = await Users.findOne({ 
+      $or: [
+        { firebaseUid: decodedToken.uid }, 
+        { email: decodedToken.email }
+      ]
+    });
+
+    if (!user || (!user.isAdmin && !decodedToken.admin)) {
       return res.status(401).json({
         successful: false,
         msg: 'You are not an admin',
       });
+    }
+    
+    req.userId = user._id;
+    next();
   } catch (error) {
     return res.status(500).json({
       successful: false,
       msg: error.message,
     });
   }
-  next();
 }
 
 async function defineRole(req, res) {
   try {
     let token = req.headers.authorization?.split(' ')[1];
     if (!token) {
-      token = req.cookies.token;
+      token = req.cookies?.token;
     }
 
-    if (!token)
+    if (!token) {
       return res.status(401).json({
         successful: false,
         msg: 'No token provided'
       });
+    }
 
-    const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-    const isAdmin = await Users.findOne({ _id: payload.id }).select('isAdmin');
+    const decodedToken = await admin.auth().verifyIdToken(token);
+    const user = await Users.findOne({ 
+      $or: [
+        { firebaseUid: decodedToken.uid }, 
+        { email: decodedToken.email }
+      ]
+    }).select('isAdmin');
 
     return res.status(200).json({
       successful: true,
-      isAdmin: isAdmin.isAdmin,
+      isAdmin: user ? user.isAdmin : false,
     });
 
   } catch (error) {

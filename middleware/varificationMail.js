@@ -31,7 +31,7 @@ async function sendMail(req, res) {
       to: normalizedEmail,
       subject: 'Account Verification',
       html: `
-        <h2>Welcome to Threadix!</h2>
+        <h2>Welcome to Elhoda!</h2>
         <p>Click below to verify your account:</p>
         <a href="${process.env.FRONTEND_URL}/auth/verify/${token}">
           Verify Email

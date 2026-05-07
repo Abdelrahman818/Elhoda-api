@@ -6,6 +6,11 @@ const schema = mongoose.Schema({
     type: String,
     unique: true,
   },
+  firebaseUid: {
+    type: String,
+    unique: true,
+    sparse: true,
+  },
   pwd: String,
   isAdmin: {
     type: Boolean,

@@ -4,7 +4,6 @@ const express = require('express');
 const cors = require('cors');
 const cookies = require('cookie-parser');
 const helmet = require('helmet');
-// const expressRateLimit = require('express-rate-limit');
 const path = require('path');
 
 // App init
@@ -15,11 +14,7 @@ app.use(cookies());
 app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // Security
-// app.use(helmet());
-// app.use(expressRateLimit({
-//   windowMs: 5 * 60 * 1000,
-//   max: 200,
-// }));
+app.use(helmet());
 app.use(cors({
   origin: process.env.FRONTEND_URL,
   credentials: true,
