@@ -17,6 +17,10 @@ const schema = mongoose.Schema({
   size: [String],
   colors: [String],
   images: [String],
+  imagePublicIds: {
+    type: [String],
+    default: [],
+  },
 }, {
   timestamps: true,
 });

@@ -3,6 +3,7 @@ const router = express.Router();
 
 const orderValidation = require('../middleware/orderValidation');
 const { verifyAdmin, authorizingUser } = require('../middleware/verifyUser');
+const { publicWriteLimiter } = require('../middleware/rateLimits');
 const {
   createOrder,
   getAllOrders,
@@ -13,13 +14,13 @@ const {
 } = require('../controllers/orderController.js');
 
 // Create new order
-router.post('/', orderValidation, createOrder);
+router.post('/', publicWriteLimiter, authorizingUser, orderValidation, createOrder);
 
 // Get user orders (Logged-in user) - must come before root route
 router.get('/my-orders', authorizingUser, getUserOrders);
 
 // Get order by orderId (for tracking - public) - must come before root route
-router.get('/track/:orderId', getOrderByOrderId);
+router.get('/track/:orderId', authorizingUser, getOrderByOrderId);
 
 // Get all orders (Admin only)
 router.get('/', verifyAdmin, getAllOrders);

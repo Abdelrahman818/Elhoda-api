@@ -1,8 +1,5 @@
-const admin = require('firebase-admin');
-
-// TODO: Replace the content of serviceAccount with your downloaded service account JSON key
-// Or require it from a local file like: const serviceAccount = require('./serviceAccountKey.json');
-// Make sure you DO NOT commit the serviceAccountKey.json to your public repository!
+const { cert, getApps, initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 
 const projectId = process.env.FIREBASE_PROJECT_ID;
 const serviceAccountKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
@@ -11,25 +8,24 @@ let serviceAccount;
 if (serviceAccountKey) {
   try {
     serviceAccount = JSON.parse(serviceAccountKey);
-  } catch (e) {
-    console.error("Failed to parse FIREBASE_SERVICE_ACCOUNT_KEY");
+  } catch {
+    throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY must contain valid JSON');
   }
 }
 
-try {
+let app = getApps()[0];
+if (!app) {
   if (serviceAccount) {
-    admin.initializeApp({
-      credential: admin.credential.cert(serviceAccount)
+    app = initializeApp({
+      credential: cert(serviceAccount),
+      projectId,
     });
   } else {
-    // Basic initialization for development if cert is not provided
-    admin.initializeApp({
-      projectId: projectId
-    });
+    app = initializeApp({ projectId });
   }
-  console.log("Firebase Admin Initialized Successfully");
-} catch (error) {
-  console.log("Firebase Admin Initialization Error", error.stack);
 }
 
-module.exports = admin;
+module.exports = {
+  app,
+  auth: () => getAuth(app),
+};

@@ -2,6 +2,7 @@ const express = require('express');
 const route = express.Router();
 
 const validateContactData = require('../middleware/contactValidation');
+const { publicWriteLimiter } = require('../middleware/rateLimits');
 
 const {
   verifyAdmin,
@@ -23,7 +24,7 @@ route.get('/search/:search', verifyAdmin, getMatchedMsgs);
 route.get('/read', verifyAdmin, getReadMsgs);
 route.get('/:id', verifyAdmin, markAsRead);
 
-route.post('/', validateContactData, addNewMsg);
+route.post('/', publicWriteLimiter, validateContactData, addNewMsg);
 route.delete('/', verifyAdmin, removeMsg);
 
 module.exports = route;

@@ -8,6 +8,7 @@ const schema = mongoose.Schema({
   image: String,
   isActive: Boolean,
   imgUrl: String,
+  imgPublicId: String,
 }, {
   timestamps: true,
 });

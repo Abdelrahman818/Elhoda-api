@@ -1,0 +1,90 @@
+# Image storage deployment
+
+Product and category images are uploaded by the Express API to Cloudinary using the server-side SDK. Uploads accept JPEG, PNG, and WebP, with a 3.5 MiB maximum per file, a 3.5 MiB aggregate file-byte limit, a 4 MiB complete multipart-request limit, and at most 10 files per request/product. Multipart fields are limited to 10 fields of 16 KiB each. Files are held in memory only and are never written to the API filesystem. Admin-only routes continue to run `verifyAdmin` before multipart parsing.
+
+Vercel documents a 4.5 MB maximum request payload for Functions ([payload limit](https://vercel.com/docs/functions/runtimes#size-limits)). The documented error/limit is not presented as plan-specific; the Vercel plan used by a deployment must still be confirmed for its other function/runtime limits. The API's 4 MiB full-request cap stays below that request limit and the separate aggregate-file limit prevents large multi-file buffering. The existing 8 MiB × 10 configuration could exceed Vercel's request limit and was not safe for that deployment. Current server-mediated uploads are retained to preserve the admin workflow. If future image requirements exceed these caps or uploads need to bypass function bandwidth/processing, implement signed direct-to-Cloudinary uploads with server-side admin authorization, upload-signature generation, strict folder/format/size constraints, and a final server-validated product-reference update; do not expose the Cloudinary API secret or let the browser edit product references directly.
+
+## Production launch checklist
+
+Do not treat a successful build as production readiness. Complete and verify each item for the actual hosting providers before directing customer traffic.
+
+### Environment and service configuration
+
+Use Node.js 22 or newer for the API (required by the selected Firebase Admin SDK version) and Node.js 20.9 or newer for the Next.js frontend build/runtime.
+
+Configure these variables in the **API host's protected environment settings**:
+
+| Variable | Required | Notes |
+| --- | --- | --- |
+| `NODE_ENV` | Yes | Set to `production`. |
+| `PORT` | Host-dependent | Use the port assigned by the API host, or `8080`. |
+| `DATABASE_CONNECTION_STRING` | Yes | Production MongoDB URI; use a least-privilege application user. |
+| `FRONTEND_URL` | Yes | Comma-separated exact HTTPS origins, without paths or trailing slashes. |
+| `TOKEN_SECRET_KEY` | Yes | Random secret of at least 32 characters; store and rotate via the host's secret manager. |
+| `FIREBASE_PROJECT_ID` | Yes | The Firebase project used by the deployed frontend. |
+| `FIREBASE_SERVICE_ACCOUNT_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, or `FIREBASE_USE_APPLICATION_DEFAULT_CREDENTIALS=true` | Yes | Use a protected service-account secret or the host's workload identity/ADC. Never commit the key file. |
+| `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary account/environment name. |
+| `CLOUDINARY_API_KEY` | Yes | Cloudinary server API key. |
+| `CLOUDINARY_API_SECRET` | Yes | Cloudinary server API secret; never expose to the browser. |
+| `CRON_SECRET` | For Vercel scheduled cleanup | High-entropy bearer secret used by the image-deletion Cron endpoint; configure it only in protected API deployment settings. |
+| `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. |
+| `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
+
+The frontend deployment needs `NEXT_PUBLIC_BASE_API_URL` pointing to the public HTTPS API URL, plus all `NEXT_PUBLIC_FIREBASE_*` browser configuration values in [`frontend/.env.example`](../frontend/.env.example) available at build time. Firebase browser config is not a server credential; do not put Cloudinary credentials in any `NEXT_PUBLIC_*` variable. `api/.env.example` and `frontend/.env.example` contain names/placeholders only.
+
+In Firebase Console, enable the sign-in providers actually used by the app and add the production storefront domain (and any real admin domain) to Authentication's authorized domains. Confirm the service account belongs to the same Firebase project. In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
+
+### Security, rollout, and recovery
+
+- Rotate every credential that has ever been committed or exposed, including Cloudinary, Firebase service-account, database, mail-provider, and token-signing credentials. Removing a file from the current Git index does **not** remove it from commit history. Review access logs and decide with repository owners whether to perform coordinated history rewriting; rotation is required regardless.
+- Ensure `.env` files, service-account keys, logs, build outputs, and local uploads are ignored and not tracked. The API `.env` and frontend development log files are untracked from the current index but retained locally. Confirm this is reflected in the eventual commit.
+- Serve both sites over HTTPS. Set `FRONTEND_URL` to the exact browser origins, and configure the proxy setting only after confirming the host's topology. Health probes: `GET /health/live` for process liveness and `GET /health/ready` for readiness (returns 503 until MongoDB is connected).
+- Deploy to a staging environment first. Verify admin authentication, product/category upload, image replacement/removal, storefront image delivery, checkout pricing, order status, email (if enabled), and logs. Confirm failed DB/provider requests do not leave inconsistent product records.
+- Back up MongoDB and the legacy uploads directory before migrating images. Use the repeatable migration procedure below; keep original files until counts, sampled images, and all failures have been verified.
+- The persistent `npm start` server creates/verifies required database indexes once before listening. For serverless deployments, create them once as a deployment/pre-release operation before routing traffic; do not create indexes per request or concurrently from every function instance. Run `node scripts/ensure-database-indexes.js` from `api` with the intended database URI in the protected environment. It creates/verifies the unique `orders.checkoutRequestId` sparse index, unique `pendingimagedeletions.publicId` index, and pending-deletion `{ nextAttemptAt, lockedUntil }` index. Resolve duplicates or permissions errors before release.
+- Take a verified database backup before schema/data changes and document the provider-specific rollback procedure. Roll back application release and environment changes together if health checks or smoke tests fail. Do not delete Cloudinary assets or legacy files as part of rollback until references are checked.
+- The built-in API rate limiter uses process memory. If deploying multiple API instances or requiring limits to persist across restarts, configure a shared rate-limit store before launch. Confirm configured limits are appropriate for legitimate storefront traffic.
+- Re-run `npm audit --omit=dev` for both projects immediately before release; dependency advisories change over time. Record the command output with the release evidence rather than relying on a prior audit result.
+- The API `.env` and the frontend development logs were tracked in Git and are now removed from the index while their local copies are preserved. API `node_modules` was also tracked despite being ignored; it is now removed from the index and remains installed locally. These index deletions must be included in the eventual cleanup commit.
+- Public order lookup by sequential ID is now authenticated and limited to the customer's own order; only verified Firebase email can claim an older guest order. Tracking returns status/item data rather than the customer's contact/address fields.
+
+The checkout now requires a Firebase-authenticated customer. The API derives product prices from the current catalog and sets the cash-on-delivery payment method/status and initial order status itself; browser-provided totals/statuses are rejected. The current product model has an in-stock boolean rather than quantity inventory, so this validates availability but does not reserve or decrement stock. Add transactional inventory reservation before enabling quantity-based stock or concurrent limited-inventory sales.
+
+## Cloudinary setup
+
+1. Create or select a Cloudinary product environment in the Cloudinary dashboard.
+2. Copy its cloud name and API key/secret into the API host's secret/environment-variable manager. Do not set the API secret in any `NEXT_PUBLIC_*` variable or in the frontend deployment.
+3. Add the following server-side environment variables:
+   - `CLOUDINARY_CLOUD_NAME`
+   - `CLOUDINARY_API_KEY`
+   - `CLOUDINARY_API_SECRET`
+4. No unsigned upload preset or frontend Cloudinary configuration is required. The API signs and performs uploads using the official Cloudinary SDK.
+5. Keep the existing `DATABASE_CONNECTION_STRING` and `FRONTEND_URL` configured for the API. Set `NEXT_PUBLIC_BASE_API_URL` in the frontend deployment to the publicly reachable API URL.
+
+See [`.env.example`](./.env.example) for the Cloudinary variable names only. Secrets belong in the deployment platform's protected environment settings.
+
+Cloudinary asset URLs are stored in the existing product `images` array and category `imgUrl` field. Product `imagePublicIds` and category `imgPublicId` retain the Cloudinary identifiers needed for lifecycle cleanup. Existing response fields remain unchanged. Storefront and admin image elements request automatic format/quality and width-limited, aspect-ratio-preserving Cloudinary transformations; local legacy URLs continue to use the API base URL.
+
+The storefront keeps its existing native `<img>` elements and receives transformed Cloudinary URLs, so no `next/image` remote-host allowlist is needed.
+
+## Migrating existing local uploads
+
+Back up the database and the API's `uploads` directory before migration. Set the Cloudinary credentials and `DATABASE_CONNECTION_STRING` in the API environment, then run from the `api` directory:
+
+```sh
+node scripts/migrate-images-to-cloudinary.js
+```
+
+The script migrates legacy `/uploads/...` product and category references and saves the Cloudinary URL/public ID to MongoDB one image at a time. Existing files are **not deleted**. Already migrated entries are skipped on subsequent runs, so the command is safe to repeat. Unsupported extensions, unreadable files, and provider/database failures are reported and cause a non-zero exit code; resolve those entries and rerun. Review the summary and verify representative storefront/admin images from the deployed site before manually archiving or removing the originals.
+
+The API keeps `/uploads` static serving for pre-migration records and legacy/category assets. New product and category uploads do not depend on persistent local storage. Do not remove this compatibility route or old files until database migration and image-delivery verification are complete.
+
+## Operations and verification
+
+From `api`, run `npm ci`, `npm test`, and `npm start` in staging; from `frontend`, run `npm ci`, `npm run lint`, `npm run build`, and `npm start`. Confirm health endpoints, admin authentication, invalid/oversized upload rejection, product/category create/edit/delete, image display, checkout pricing/idempotency, order ownership, and expected CORS behavior using staging services.
+
+Cloudinary deletions are persisted in MongoDB and retried with exponential backoff. The local persistent `npm start` process runs the existing in-process worker (an immediate pass followed by a `setInterval` pass every minute). For Vercel, set the project's root directory to `api` so the existing root `index.js` Express entry point and `vercel.json` are used. Serverless invocations do not start the interval; `vercel.json` instead invokes `GET /api/cron/image-deletions` every five minutes, which is dispatched by Express at that exact path. The route requires `Authorization: Bearer <CRON_SECRET>`, as sent by Vercel Cron when `CRON_SECRET` is configured in the Vercel project environment. Generate a unique high-entropy value (for example, `openssl rand -hex 32`), configure the same secret in Vercel's protected environment settings for every environment that runs Cron, and never put it in frontend variables. Missing configuration returns 503; missing or invalid authorization returns 401. The endpoint processes at most the existing batch of 20 jobs per invocation and responds with processed/pending counts. MongoDB's atomic claim and two-minute lock prevent simultaneous workers from claiming the same eligible job; expired locks make interrupted jobs retryable. Provider/database latency can delay later jobs, and Cron execution frequency and function limits depend on the Vercel plan. Monitor function failures and the pending queue, and use a Vercel plan that supports the configured five-minute schedule.
+
+Investigate `cleanupPending` responses and inspect the `pendingimagedeletions` collection (`publicId`, `context`, `attempts`, `nextAttemptAt`, `lastError`) when retries continue; do not manually delete assets until references across products and categories have been checked. Product/category records are saved or removed before old Cloudinary assets are queued for deletion. There remains a narrow cross-service race if an asset is re-referenced after the final reference check but before Cloudinary deletion; normal upload workflows generate unique IDs, and migration uses deterministic IDs only for retrying the same record/image.
+
+The legacy Gmail verification helper is not mounted on an API route, and no active email verification flow is implemented by the API. A mocked unit test exercises its Nodemailer call path without sending email; configure and verify a real transactional email provider only after selecting and implementing the production flow. Automated tests do not make real Cloudinary, MongoDB, Firebase, or email-provider requests.

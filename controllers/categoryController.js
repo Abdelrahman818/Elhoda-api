@@ -1,7 +1,24 @@
 const Cat = require('../models/Categories');
 const Products = require('../models/Products');
-const fs = require('fs').promises;
-const path = require('path');
+const { deleteUnusedImages, uploadImage } = require('../services/imageStorage');
+const { isImageReferenced, removeLegacyUpload } = require('../services/imageReferences');
+
+function sendError(res, error) {
+  return res.status(error.statusCode || 500).json({
+    successful: false,
+    msg: error.message,
+  });
+}
+
+async function deleteCategoryImage(publicId, imageUrl, context) {
+  const cleanupPending = await deleteUnusedImages(
+    publicId ? [publicId] : [],
+    isImageReferenced,
+    context
+  );
+  await removeLegacyUpload(imageUrl);
+  return cleanupPending;
+}
 
 /**
  * @method GET
@@ -32,10 +49,7 @@ async function getAllCategories(req, res) {
       data: payload,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -45,27 +59,43 @@ async function getAllCategories(req, res) {
  * @access Private
  */
 async function addNewCategory(req, res) {
+  let uploadedImage;
   try {
     const { name, status } = req.body;
     if (!req.file) {
       return res.status(400).json({
         successful: false,
-        msg: "Image is required",
+        msg: 'Image is required',
       });
     }
-    const path = `/uploads/${req.file.filename}`;
+
+    uploadedImage = await uploadImage(req.file, 'elhoda/categories');
     const isActive = status === 'active' || status === 'true' || status === true;
-    const newCat = new Cat({ name, imgUrl: path, isActive });
-    await newCat.save();
+    const newCategory = new Cat({
+      name,
+      imgUrl: uploadedImage.url,
+      imgPublicId: uploadedImage.publicId,
+      isActive,
+    });
+
+    try {
+      await newCategory.save();
+    } catch (error) {
+      await deleteUnusedImages(
+        [uploadedImage.publicId],
+        isImageReferenced,
+        'category creation rollback'
+      );
+      uploadedImage = null;
+      throw error;
+    }
+
     return res.status(201).json({
       successful: true,
-      data: newCat,
+      data: newCategory,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -75,44 +105,9 @@ async function addNewCategory(req, res) {
  * @access Private
  */
 async function modifyCategory(req, res) {
+  let uploadedImage;
   try {
     const { id } = req.params;
-    const updateData = { ...req.body };
-
-    // If a new image is uploaded, update the imgUrl
-    if (req.file) {
-      updateData.imgUrl = `/uploads/${req.file.filename}`;
-    }
-
-    // Convert status string to isActive boolean if provided
-    if (updateData.status) {
-      updateData.isActive = updateData.status === 'active' || updateData.status === 'true';
-      delete updateData.status; // Remove status as model uses isActive
-    }
-
-    const cat = await Cat.findByIdAndUpdate(id, updateData, { new: true });
-    return res.status(200).json({
-      successful: true,
-      data: cat,
-    });
-  } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
-  }
-}
-
-/**
- * @method DELETE
- * @description This mehtod deletes a categroy completely from the database
- * @access Private
- */
-async function removeCategory(req, res) {
-  try {
-    const { id } = req.params;
-
-    // Find category to get image path
     const category = await Cat.findById(id);
     if (!category) {
       return res.status(404).json({
@@ -121,26 +116,81 @@ async function removeCategory(req, res) {
       });
     }
 
-    // Delete image if exists
-    if (category.imgUrl) {
-      const absolutePath = path.join(__dirname, '..', category.imgUrl);
-      try {
-        await fs.unlink(absolutePath);
-      } catch (err) {
-        console.error(`Failed to delete category image: ${absolutePath}`, err);
-      }
+    const previousPublicId = category.imgPublicId;
+    const previousImageUrl = category.imgUrl;
+    if (req.file) {
+      uploadedImage = await uploadImage(req.file, 'elhoda/categories');
+      category.imgUrl = uploadedImage.url;
+      category.imgPublicId = uploadedImage.publicId;
     }
 
-    await Cat.findByIdAndDelete(id);
+    if (req.body.name !== undefined) category.name = req.body.name;
+    if (req.body.status !== undefined) {
+      category.isActive = req.body.status === 'active' || req.body.status === 'true';
+    }
+
+    let updatedCategory;
+    try {
+      updatedCategory = await category.save();
+    } catch (error) {
+      if (uploadedImage) {
+        await deleteUnusedImages(
+          [uploadedImage.publicId],
+          isImageReferenced,
+          'category update rollback'
+        );
+        uploadedImage = null;
+      }
+      throw error;
+    }
+
+    const cleanupPending = uploadedImage
+      ? await deleteCategoryImage(previousPublicId, previousImageUrl, 'replaced category image')
+      : 0;
+
+    return res.status(200).json({
+      successful: true,
+      data: updatedCategory,
+      cleanupPending: cleanupPending > 0,
+    });
+  } catch (error) {
+    return sendError(res, error);
+  }
+}
+
+/**
+ * @method DELETE
+ * @description This method deletes a category completely
+ * @access Private
+ */
+async function removeCategory(req, res) {
+  try {
+    const category = await Cat.findById(req.params.id);
+    if (!category) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Category not found',
+      });
+    }
+
+    const imageUrl = category.imgUrl;
+    const publicId = category.imgPublicId;
+    const deletedCategory = await Cat.findByIdAndDelete(req.params.id);
+    if (!deletedCategory) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Category not found',
+      });
+    }
+
+    const cleanupPending = await deleteCategoryImage(publicId, imageUrl, 'deleted category');
     return res.status(200).json({
       successful: true,
       msg: 'Category is deleted successfully!',
+      cleanupPending: cleanupPending > 0,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -149,4 +199,4 @@ module.exports = {
   addNewCategory,
   modifyCategory,
   removeCategory,
-}
+};

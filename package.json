@@ -9,25 +9,26 @@
   "scripts": {
     "start": "node connection.js",
     "dev": "nodemon connection.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test tests/*.test.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
+    "cloudinary": "^2.11.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
     "express-rate-limit": "^8.2.1",
-    "firebase": "^12.13.0",
-    "firebase-admin": "^13.7.0",
+    "firebase-admin": "^14.5.0",
     "helmet": "^8.1.0",
     "joi": "^18.0.1",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.19.3",
     "multer": "^2.0.2",
-    "nodemailer": "^7.0.10",
-    "nodemon": "^3.1.11",
-    "path": "^0.12.7",
+    "nodemailer": "^10.1.0",
     "resend": "^6.6.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
   }
 }

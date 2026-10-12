@@ -9,7 +9,6 @@ async function sendMail(req, res) {
     const payload = {
       name: req.body.name,
       email: normalizedEmail,
-      pwd: req.body.pwd,
     };
 
     const token = jwt.sign(
@@ -38,8 +37,6 @@ async function sendMail(req, res) {
         </a>
       `,
     };
-
-    console.log(token);
 
     await transporter.sendMail(mailOptions);
 

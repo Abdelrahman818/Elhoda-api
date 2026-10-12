@@ -1,42 +1,80 @@
 const Orders = require('../models/Orders');
 const Users = require('../models/Users');
-const jwt = require('jsonwebtoken');
+const Products = require('../models/Products');
 
 /**
  * @method POST
  * @description This method creates a new order
- * @access Public
+ * @access Private (authenticated customer)
  */
 async function createOrder(req, res) {
   try {
-    const token = req.cookies?.token;
-    let userId = null;
+    const existingOrder = await Orders.findOne({
+      checkoutRequestId: req.idempotencyKey,
+      user: req.userId,
+    });
+    if (existingOrder) {
+      return res.status(200).json({
+        successful: true,
+        msg: 'Order already created',
+        data: existingOrder,
+      });
+    }
 
-    if (token) {
-      try {
-        const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-        userId = payload.id;
-        console.log('createOrder - User is logged in, userId:', userId);
-      } catch (err) {
-        console.log('createOrder - Token verification failed:', err.message);
-        return res.status(401).json({
+    const productIds = [...new Set(req.body.products.map(({ product }) => product))];
+    const catalogProducts = await Products.find({ _id: { $in: productIds } });
+    const productsById = new Map(
+      catalogProducts.map((product) => [String(product._id), product])
+    );
+
+    if (productsById.size !== productIds.length) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'One or more products are no longer available',
+      });
+    }
+
+    let totalPrice = 0;
+    for (const item of req.body.products) {
+      const product = productsById.get(item.product);
+      if (!product.stock) {
+        return res.status(400).json({
           successful: false,
-          msg: 'Unauthorized',
+          msg: `${product.title} is currently out of stock`,
         });
       }
-    } else {
-      console.log('createOrder - No token provided, order will be created without userId');
+      if (
+        (item.color && product.colors?.length && !product.colors.includes(item.color)) ||
+        (item.size && product.size?.length && !product.size.includes(item.size))
+      ) {
+        return res.status(400).json({
+          successful: false,
+          msg: `A selected option for ${product.title} is no longer available`,
+        });
+      }
+
+      const price = product.salePrice ?? product.price;
+      if (!Number.isFinite(price) || price < 0) {
+        throw new Error(`Product ${product._id} has invalid catalog pricing`);
+      }
+      totalPrice += price * item.quantity;
     }
 
-    const orderData = { ...req.body };
-    if (userId) {
-      orderData.user = userId;
-      console.log('createOrder - Adding user ref to orderData');
-    }
-
-    const newOrder = new Orders(orderData);
+    const newOrder = new Orders({
+      user: req.userId,
+      checkoutRequestId: req.idempotencyKey,
+      name: req.body.name,
+      email: req.user.email || '',
+      phone: req.body.phone,
+      address: req.body.address,
+      notes: req.body.notes || '',
+      products: req.body.products,
+      totalPrice,
+      paymentMethod: 'Cash on Delivery',
+      paymentStatus: 'unpaid',
+      orderStatus: 'pending',
+    });
     await newOrder.save();
-    console.log('createOrder - Order saved:', newOrder._id, 'with userId:', newOrder.userId);
 
     return res.status(201).json({
       successful: true,
@@ -44,10 +82,23 @@ async function createOrder(req, res) {
       data: newOrder,
     });
   } catch (error) {
-    console.error('createOrder - Error:', error.message);
+    if (error.code === 11000 && req.idempotencyKey) {
+      const existingOrder = await Orders.findOne({
+        checkoutRequestId: req.idempotencyKey,
+        user: req.userId,
+      });
+      if (existingOrder) {
+        return res.status(200).json({
+          successful: true,
+          msg: 'Order already created',
+          data: existingOrder,
+        });
+      }
+    }
+    console.error('Order creation failed', { error: error.name || 'Error' });
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: 'Unable to create order. Please try again later.',
     });
   }
 }
@@ -69,9 +120,10 @@ async function getAllOrders(req, res) {
       data: orders,
     });
   } catch (error) {
+    console.error('Order listing failed', { error: error.name || 'Error' });
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: 'Unable to retrieve orders right now',
     });
   }
 }
@@ -141,20 +193,27 @@ async function getUserOrders(req, res) {
 /**
  * @method GET
  * @description This method gets an order by orderId (for tracking)
- * @access Public
+ * @access Private (order owner)
  */
 async function getOrderByOrderId(req, res) {
   try {
     const { orderId } = req.params;
 
-    if (!orderId) {
+    if (!/^\d+$/.test(orderId || '')) {
       return res.status(400).json({
         successful: false,
-        msg: 'Order ID is required',
+        msg: 'A valid order ID is required',
       });
     }
 
-    const order = await Orders.findOne({ orderId: parseInt(orderId) });
+    const ownership = [{ user: req.userId }];
+    if (req.user.email && req.user.email_verified === true) {
+      ownership.push({ user: null, email: req.user.email });
+    }
+    const order = await Orders.findOne({
+      orderId: Number(orderId),
+      $or: ownership,
+    }).populate('products.product', 'title');
 
     if (!order) {
       return res.status(404).json({
@@ -165,12 +224,26 @@ async function getOrderByOrderId(req, res) {
 
     return res.status(200).json({
       successful: true,
-      data: order,
+      data: {
+        orderId: order.orderId,
+        orderStatus: order.orderStatus,
+        totalPrice: order.totalPrice,
+        products: order.products.map((item) => ({
+          product: item.product
+            ? { title: item.product.title }
+            : null,
+          quantity: item.quantity,
+          color: item.color,
+          size: item.size,
+        })),
+        createdAt: order.createdAt,
+      },
     });
   } catch (error) {
+    console.error('Order tracking failed', { error: error.name || 'Error' });
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: 'Unable to retrieve order details right now',
     });
   }
 }

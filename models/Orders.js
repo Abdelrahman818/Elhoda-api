@@ -8,6 +8,10 @@ const schema = mongoose.Schema({
     ref: 'user',
     default: null
   },
+  checkoutRequestId: {
+    type: String,
+    default: undefined,
+  },
   name: String,
   email: String,
   phone: String,
@@ -27,6 +31,10 @@ const schema = mongoose.Schema({
     },
   }],
   totalPrice: Number,
+  notes: {
+    type: String,
+    default: '',
+  },
   paymentMethod: String,
   paymentStatus: {
     type: String,
@@ -42,6 +50,8 @@ const schema = mongoose.Schema({
 }, {
   timestamps: true,
 });
+
+schema.index({ checkoutRequestId: 1 }, { unique: true, sparse: true });
 
 // Pre-save hook to handle auto-incrementing orderId
 schema.pre('save', async function (next) {

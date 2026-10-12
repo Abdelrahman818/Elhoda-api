@@ -1,6 +1,43 @@
 const Products = require('../models/Products');
-const fs = require('fs').promises;
-const path = require('path');
+const { deleteUnusedImages, uploadImages } = require('../services/imageStorage');
+const { isImageReferenced, removeLegacyUpload } = require('../services/imageReferences');
+
+const MAX_PRODUCT_IMAGES = 10;
+
+function parseArray(value, fieldName) {
+  if (value === undefined || value === '') return [];
+  try {
+    const parsed = Array.isArray(value) ? value : JSON.parse(value);
+    if (!Array.isArray(parsed)) throw new Error();
+    return parsed;
+  } catch {
+    const error = new Error(`${fieldName} must be a JSON array`);
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function parseOptionalArray(value) {
+  if (!value) return undefined;
+  try {
+    const parsed = Array.isArray(value) ? value : JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : String(value).split(',').map((item) => item.trim());
+  } catch {
+    return String(value).split(',').map((item) => item.trim());
+  }
+}
+
+function getAlignedPublicIds(product) {
+  const imageCount = product.images?.length || 0;
+  return Array.from({ length: imageCount }, (_, index) => product.imagePublicIds?.[index] || null);
+}
+
+function sendError(res, error) {
+  return res.status(error.statusCode || 500).json({
+    successful: false,
+    msg: error.message,
+  });
+}
 
 /**
  * @method GET
@@ -20,10 +57,7 @@ async function getAllProducts(req, res) {
       data: products,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -49,10 +83,7 @@ async function getProductById(req, res) {
       data: product,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    })
+    return sendError(res, error);
   }
 }
 
@@ -62,89 +93,205 @@ async function getProductById(req, res) {
  * @access Admin
  */
 async function addProduct(req, res) {
+  let uploadedImages = [];
   try {
     const { title, desc, category, price, sizes, colors, isFeatured } = req.body;
-    const imgs = req.files?.map(file => `/uploads/${file.filename}`);
+    const sizesArr = parseArray(sizes, 'sizes');
+    const colorsArr = parseArray(colors, 'colors');
 
-    const colorsArr = JSON.parse(colors);
-    const sizesArr = JSON.parse(sizes);
-
+    uploadedImages = await uploadImages(req.files || [], 'elhoda/products');
     const newProduct = new Products({
-      title, desc,
-      category, price,
+      title,
+      desc,
+      category,
+      price,
       salePrice: price,
       size: sizesArr,
       colors: colorsArr,
-      images: imgs,
+      images: uploadedImages.map((image) => image.url),
+      imagePublicIds: uploadedImages.map((image) => image.publicId),
       isFeatured: isFeatured === 'true' || isFeatured === true,
     });
 
-    await newProduct.save();
+    try {
+      await newProduct.save();
+    } catch (error) {
+      await deleteUnusedImages(
+        uploadedImages.map((image) => image.publicId),
+        isImageReferenced,
+        'product creation rollback'
+      );
+      uploadedImages = [];
+      throw error;
+    }
 
     return res.status(201).json({
       successful: true,
-      data: imgs,
+      data: uploadedImages.map((image) => image.url),
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
 /**
  * @method PATCH
- * @description Update a product
+ * @description Update a product and optionally append or replace its images
  * @access Admin
  */
 async function updateProduct(req, res) {
+  let uploadedImages = [];
   try {
     const { id } = req.params;
     const { stock, title, desc, category, price, sizes, colors, isFeatured } = req.body;
+    const product = await Products.findById(id);
 
-    const update = {};
+    if (!product) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Product not found',
+      });
+    }
 
-    if (typeof stock !== 'undefined') update.stock = stock;
-    if (title) update.title = title;
-    if (desc) update.desc = desc;
-    if (category) update.category = category;
-    if (price !== undefined) update.price = Number(price);
-    if (isFeatured !== undefined) update.isFeatured = isFeatured === 'true' || isFeatured === true;
+    const incomingFiles = req.files || [];
+    const hasReplacementIndex = req.body.replaceImageIndex !== undefined;
+    const replacementIndex = hasReplacementIndex ? Number(req.body.replaceImageIndex) : -1;
+    if (hasReplacementIndex && (
+      !Number.isInteger(replacementIndex) ||
+      replacementIndex < 0 ||
+      replacementIndex >= (product.images?.length || 0) ||
+      incomingFiles.length === 0
+    )) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'A valid image index and replacement image are required',
+      });
+    }
 
-    if (sizes) {
-      try {
-        update.size = JSON.parse(sizes);
-      } catch (err) {
-        update.size = Array.isArray(sizes) ? sizes : String(sizes).split(',').map(s => s.trim());
+    const finalImageCount = (product.images?.length || 0) + incomingFiles.length -
+      (hasReplacementIndex ? 1 : 0);
+    if (finalImageCount > MAX_PRODUCT_IMAGES) {
+      return res.status(400).json({
+        successful: false,
+        msg: `A product can have at most ${MAX_PRODUCT_IMAGES} images`,
+      });
+    }
+
+    const previousImages = Array.from(product.images || []);
+    const previousPublicIds = getAlignedPublicIds(product);
+    const updatePublicIds = [];
+
+    if (typeof stock !== 'undefined') product.stock = stock;
+    if (title) product.title = title;
+    if (desc) product.desc = desc;
+    if (category) product.category = category;
+    if (price !== undefined) product.price = Number(price);
+    if (isFeatured !== undefined) product.isFeatured = isFeatured === 'true' || isFeatured === true;
+
+    const parsedSizes = parseOptionalArray(sizes);
+    const parsedColors = parseOptionalArray(colors);
+    if (parsedSizes) product.size = parsedSizes;
+    if (parsedColors) product.colors = parsedColors;
+
+    if (incomingFiles.length > 0) {
+      uploadedImages = await uploadImages(incomingFiles, 'elhoda/products');
+      const nextImages = [...previousImages];
+      const nextPublicIds = [...previousPublicIds];
+      let appendFrom = 0;
+
+      if (hasReplacementIndex) {
+        nextImages[replacementIndex] = uploadedImages[0].url;
+        nextPublicIds[replacementIndex] = uploadedImages[0].publicId;
+        if (previousPublicIds[replacementIndex]) {
+          updatePublicIds.push(previousPublicIds[replacementIndex]);
+        }
+        appendFrom = 1;
       }
-    }
 
-    if (colors) {
-      try {
-        update.colors = JSON.parse(colors);
-      } catch (err) {
-        update.colors = Array.isArray(colors) ? colors : String(colors).split(',').map(c => c.trim());
+      for (const image of uploadedImages.slice(appendFrom)) {
+        nextImages.push(image.url);
+        nextPublicIds.push(image.publicId);
       }
+      product.images = nextImages;
+      product.imagePublicIds = nextPublicIds;
     }
 
-    const imgs = req.files?.map(file => `/uploads/${file.filename}`) || [];
-    if (imgs.length > 0) {
-      const existing = await Products.findById(id).select('images');
-      update.images = Array.isArray(existing?.images) ? [...existing.images, ...imgs] : imgs;
+    let updatedProduct;
+    try {
+      updatedProduct = await product.save();
+    } catch (error) {
+      await deleteUnusedImages(
+        uploadedImages.map((image) => image.publicId),
+        isImageReferenced,
+        'product update rollback'
+      );
+      uploadedImages = [];
+      throw error;
     }
 
-    const updatedProduct = await Products.findByIdAndUpdate(id, update, { new: true });
+    const cleanupPending = await deleteUnusedImages(
+      updatePublicIds,
+      isImageReferenced,
+      'replaced product image'
+    );
 
     return res.status(200).json({
       successful: true,
       data: updatedProduct,
+      cleanupPending: cleanupPending > 0,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
+    return sendError(res, error);
+  }
+}
+
+/**
+ * @method DELETE
+ * @description Remove one image from a product
+ * @access Admin
+ */
+async function deleteProductImage(req, res) {
+  try {
+    const index = Number(req.params.index);
+    if (!Number.isInteger(index) || index < 0) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'Image index must be a non-negative integer',
+      });
+    }
+
+    const product = await Products.findById(req.params.id);
+    if (!product || index >= (product.images?.length || 0)) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Product image not found',
+      });
+    }
+
+    const imageUrl = product.images[index];
+    const publicId = getAlignedPublicIds(product)[index];
+    const images = Array.from(product.images);
+    const publicIds = getAlignedPublicIds(product);
+    images.splice(index, 1);
+    publicIds.splice(index, 1);
+    product.images = images;
+    product.imagePublicIds = publicIds;
+    const updatedProduct = await product.save();
+
+    const cleanupPending = await deleteUnusedImages(
+      publicId ? [publicId] : [],
+      isImageReferenced,
+      'deleted product image'
+    );
+    await removeLegacyUpload(imageUrl);
+
+    return res.status(200).json({
+      successful: true,
+      data: updatedProduct,
+      cleanupPending: cleanupPending > 0,
     });
+  } catch (error) {
+    return sendError(res, error);
   }
 }
 
@@ -155,10 +302,7 @@ async function updateProduct(req, res) {
  */
 async function deleteProduct(req, res) {
   try {
-    const { id } = req.params;
-
-    // Find the product to get image paths
-    const product = await Products.findById(id);
+    const product = await Products.findById(req.params.id);
     if (!product) {
       return res.status(404).json({
         successful: false,
@@ -166,30 +310,32 @@ async function deleteProduct(req, res) {
       });
     }
 
-    // Delete images from file system
-    if (product.images && product.images.length > 0) {
-      for (const imgPath of product.images) {
-        // imgPath is like "/uploads/filename.jpg"
-        const absolutePath = path.join(__dirname, '..', imgPath);
-        try {
-          await fs.unlink(absolutePath);
-        } catch (err) {
-          console.error(`Failed to delete image: ${absolutePath}`, err);
-          // Continue deleting other images even if one fails
-        }
-      }
+    const images = Array.from(product.images || []);
+    const publicIds = getAlignedPublicIds(product);
+    const deletedProduct = await Products.findByIdAndDelete(req.params.id);
+    if (!deletedProduct) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Product not found',
+      });
     }
 
-    await Products.findByIdAndDelete(id);
+    const cleanupPending = await deleteUnusedImages(
+      publicIds,
+      isImageReferenced,
+      'deleted product'
+    );
+    for (const imageUrl of images) {
+      await removeLegacyUpload(imageUrl);
+    }
+
     return res.status(200).json({
       successful: true,
       msg: 'Product deleted successfully',
+      cleanupPending: cleanupPending > 0,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -221,10 +367,7 @@ async function matchWithTarget(req, res) {
       data: matched,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -252,10 +395,7 @@ async function getProductsByCategory(req, res) {
     });
 
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -272,10 +412,7 @@ async function getFeatured(req, res) {
       data: products,
     });
   } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+    return sendError(res, error);
   }
 }
 
@@ -285,6 +422,7 @@ module.exports = {
   addProduct,
   updateProduct,
   deleteProduct,
+  deleteProductImage,
   matchWithTarget,
   getProductsByCategory,
   getFeatured,

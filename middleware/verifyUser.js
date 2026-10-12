@@ -34,6 +34,13 @@ async function authorizingUser(req, res, next) {
       ]
     });
 
+    if (!user && req.path !== '/sync') {
+      return res.status(401).json({
+        successful: false,
+        msg: 'User is not registered',
+      });
+    }
+
     if (user) {
       req.userId = user._id;
       // also assign isAdmin logic if needed
@@ -42,10 +49,13 @@ async function authorizingUser(req, res, next) {
 
     next();
   } catch (error) {
-    console.error('authorizingUser - Error:', error.message);
-    return res.status(401).json({
+    const isAuthError = error.code?.startsWith('auth/');
+    console.error('User authorization failed', { error: error.name || 'Error' });
+    return res.status(isAuthError ? 401 : 503).json({
       successful: false,
-      msg: 'invalid or expired token',
+      msg: isAuthError
+        ? 'Invalid or expired token'
+        : 'Authorization service is temporarily unavailable',
     });
   }
 }
@@ -82,9 +92,12 @@ async function verifyAdmin(req, res, next) {
     req.userId = user._id;
     next();
   } catch (error) {
-    return res.status(500).json({
+    console.error('Admin authorization failed', { error: error.name || 'Error' });
+    return res.status(error.code?.startsWith('auth/') ? 401 : 503).json({
       successful: false,
-      msg: error.message,
+      msg: error.code?.startsWith('auth/')
+        ? 'Invalid or expired token'
+        : 'Authorization service is temporarily unavailable',
     });
   }
 }
