@@ -1,23 +1,35 @@
 const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const Products = require('../models/Products');
+const ShippingRates = require('../models/ShippingRates');
 
 /**
  * @method POST
  * @description This method creates a new order
- * @access Private (authenticated customer)
+ * @access Public (guest checkout)
  */
 async function createOrder(req, res) {
   try {
     const existingOrder = await Orders.findOne({
       checkoutRequestId: req.idempotencyKey,
-      user: req.userId,
     });
     if (existingOrder) {
       return res.status(200).json({
         successful: true,
         msg: 'Order already created',
-        data: existingOrder,
+        data: getOrderReceipt(existingOrder),
+      });
+    }
+
+    const shippingConfig = await ShippingRates.findOne({ key: 'default' }).lean();
+    const selectedRate = shippingConfig?.rates?.find(
+      ({ governorate }) =>
+        governorate.toLocaleLowerCase() === req.body.governorate.toLocaleLowerCase()
+    );
+    if (!selectedRate) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'Delivery is not configured for the selected governorate',
       });
     }
 
@@ -34,7 +46,8 @@ async function createOrder(req, res) {
       });
     }
 
-    let totalPrice = 0;
+    let subtotalPrice = 0;
+    const orderProducts = [];
     for (const item of req.body.products) {
       const product = productsById.get(item.product);
       if (!product.stock) {
@@ -57,18 +70,31 @@ async function createOrder(req, res) {
       if (!Number.isFinite(price) || price < 0) {
         throw new Error(`Product ${product._id} has invalid catalog pricing`);
       }
-      totalPrice += price * item.quantity;
+      subtotalPrice += price * item.quantity;
+      orderProducts.push({
+        product: product._id,
+        quantity: item.quantity,
+        unitPrice: price,
+        color: item.color || null,
+        size: item.size || null,
+      });
+    }
+
+    const totalPrice = subtotalPrice + selectedRate.fee;
+    if (!Number.isFinite(totalPrice)) {
+      throw new Error('Calculated order total is invalid');
     }
 
     const newOrder = new Orders({
-      user: req.userId,
       checkoutRequestId: req.idempotencyKey,
       name: req.body.name,
-      email: req.user.email || '',
       phone: req.body.phone,
       address: req.body.address,
+      governorate: selectedRate.governorate,
       notes: req.body.notes || '',
-      products: req.body.products,
+      products: orderProducts,
+      subtotalPrice,
+      shippingFee: selectedRate.fee,
       totalPrice,
       paymentMethod: 'Cash on Delivery',
       paymentStatus: 'unpaid',
@@ -79,19 +105,18 @@ async function createOrder(req, res) {
     return res.status(201).json({
       successful: true,
       msg: 'Order created successfully',
-      data: newOrder,
+      data: getOrderReceipt(newOrder),
     });
   } catch (error) {
     if (error.code === 11000 && req.idempotencyKey) {
       const existingOrder = await Orders.findOne({
         checkoutRequestId: req.idempotencyKey,
-        user: req.userId,
       });
       if (existingOrder) {
         return res.status(200).json({
           successful: true,
           msg: 'Order already created',
-          data: existingOrder,
+          data: getOrderReceipt(existingOrder),
         });
       }
     }
@@ -101,6 +126,16 @@ async function createOrder(req, res) {
       msg: 'Unable to create order. Please try again later.',
     });
   }
+}
+
+function getOrderReceipt(order) {
+  return {
+    orderId: order.orderId,
+    subtotalPrice: order.subtotalPrice,
+    shippingFee: order.shippingFee,
+    totalPrice: order.totalPrice,
+    governorate: order.governorate,
+  };
 }
 
 /**

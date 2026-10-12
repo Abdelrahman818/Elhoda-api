@@ -19,7 +19,7 @@ const {
 route.get('/', verifyAdmin, getAllUsers);
 route.get('/search/:search', verifyAdmin, getMatchedUsers);
 route.get('/filter', verifyAdmin, filteredUsers);
-route.get('/userInfo', getUserInfo);
+route.get('/userInfo', authorizingUser, getUserInfo);
 
 // Profile route must come before /:id to avoid route conflicts
 route.patch('/profile', authorizingUser, updateProfile);

@@ -186,17 +186,22 @@ async function updateProfile(req, res) {
  */
 async function getUserInfo(req, res) {
   try {
-    const { token } = req.cookies;
-    const userId = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-    const userData = await Users.findById(userId).select('-pwd');
+    const userData = await Users.findById(req.userId).select('-pwd');
+    if (!userData) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'User not found',
+      });
+    }
     return res.status(200).json({
       successful: true,
       data: userData,
     });
   } catch (error) {
+    console.error('User profile retrieval failed', { error: error.name || 'Error' });
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: 'Unable to retrieve user information right now',
     });
   }
 }

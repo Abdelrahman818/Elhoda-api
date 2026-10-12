@@ -12,14 +12,16 @@ const {
   updateOrder,
   deleteOrder,
 } = require('../controllers/orderController.js');
+const { getShippingRates } = require('../controllers/shippingRateController');
 
-// Create new order
-router.post('/', publicWriteLimiter, authorizingUser, orderValidation, createOrder);
+router.get('/shipping-rates', getShippingRates);
+// Guest COD checkout; prices, stock, and delivery fees are resolved by the API.
+router.post('/', publicWriteLimiter, orderValidation, createOrder);
 
 // Get user orders (Logged-in user) - must come before root route
 router.get('/my-orders', authorizingUser, getUserOrders);
 
-// Get order by orderId (for tracking - public) - must come before root route
+// Legacy customer tracking remains private and requires the order owner's account.
 router.get('/track/:orderId', authorizingUser, getOrderByOrderId);
 
 // Get all orders (Admin only)

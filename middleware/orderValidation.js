@@ -24,6 +24,7 @@ function orderValidation(req, res, next) {
       name: Joi.string().trim().min(1).max(120).required(),
       phone: Joi.string().trim().min(1).max(40).required(),
       address: Joi.string().trim().min(1).max(1000).required(),
+      governorate: Joi.string().trim().min(1).max(80).required(),
       notes: Joi.string().trim().max(1000).allow('').optional(),
     }).unknown(false);
 

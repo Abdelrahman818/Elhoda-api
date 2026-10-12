@@ -21,6 +21,7 @@ const schema = mongoose.Schema({
       ref: 'product'
     },
     quantity: Number,
+    unitPrice: Number,
     color: {
       type: String,
       default: null,
@@ -31,6 +32,9 @@ const schema = mongoose.Schema({
     },
   }],
   totalPrice: Number,
+  subtotalPrice: Number,
+  shippingFee: Number,
+  governorate: String,
   notes: {
     type: String,
     default: '',

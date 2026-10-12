@@ -7,13 +7,13 @@ async function syncUser(req, res) {
       return res.status(401).json({ successful: false, msg: "Unauthorized" });
     }
 
-    const { uid, email, name, picture } = req.user;
+    const { uid, email, email_verified: emailVerified, name } = req.user;
 
     // Check if user exists by firebaseUid
     let user = await Users.findOne({ firebaseUid: uid });
     
     // Fallback mapping: If user doesn't have firebaseUid but matches by email
-    if (!user && email) {
+    if (!user && email && emailVerified === true) {
       const normalizedEmail = email.toLowerCase().trim();
       const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       user = await Users.findOne({ email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') } });
@@ -22,6 +22,20 @@ async function syncUser(req, res) {
         // Link the existing user with the firebaseUid
         user.firebaseUid = uid;
         await user.save();
+      }
+    }
+
+    if (!user && email && emailVerified !== true) {
+      const normalizedEmail = email.toLowerCase().trim();
+      const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const existingEmailUser = await Users.findOne({
+        email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') },
+      });
+      if (existingEmailUser) {
+        return res.status(403).json({
+          successful: false,
+          msg: 'Verify your email before linking this account',
+        });
       }
     }
 

@@ -34,6 +34,42 @@ The frontend deployment needs `NEXT_PUBLIC_BASE_API_URL` pointing to the public 
 
 In Firebase Console, enable the sign-in providers actually used by the app and add the production storefront domain (and any real admin domain) to Authentication's authorized domains. Confirm the service account belongs to the same Firebase project. In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
 
+### Guest checkout and the separate admin dashboard
+
+The storefront supports unauthenticated catalog browsing and guest cash-on-delivery checkout. `POST /api/orders` accepts only customer/contact/address/governorate/notes and product IDs, quantities, and selected options. The API looks up current product prices and boolean stock availability, resolves the delivery estimate from MongoDB, and saves price snapshots, subtotal, delivery fee, and final COD total. It does not decrement stock because the product schema has only a boolean availability flag. The checkout request requires a UUIDv4 `Idempotency-Key`; reuse the same key for retries of one submission. Public success responses contain only the order reference and calculated totals, not customer details. Guest orders cannot be tracked by a sequential public lookup.
+
+Admin authorization uses the matching MongoDB user's `isAdmin: true` flag as its sole role source. Firebase Admin must first verify the ID token; the `admin` custom claim alone never grants API access. The role endpoint reports that same MongoDB role. Existing accounts are linked by Firebase UID, or by an email match only when Firebase marks the token email verified; an unverified email cannot link an existing account. Assign or review admin roles only through the established trusted administrative process, never through client profile updates or account synchronization.
+
+Delivery fees are estimates entered by an administrator; there is no direct DHL or Bosta quote integration. Before checkout can be submitted, configure at least one area using the admin-only `PUT /api/admin/shipping-rates` endpoint with a Firebase ID token for an account authorized as an admin:
+
+```json
+{
+  "rates": [
+    { "governorate": "Cairo", "fee": 80 },
+    { "governorate": "Giza", "fee": 90 }
+  ]
+}
+```
+
+`GET /api/orders/shipping-rates` exposes only the configured area names and fee estimates. Until rates are configured, checkout is disabled. The separate dashboard should call the protected admin APIs with `Authorization: Bearer <Firebase ID token>`; the API validates the token with Firebase Admin and requires the corresponding MongoDB user to be an administrator. Configure Firebase Authentication in the dashboard using the same Firebase project and never place Firebase service-account credentials, token secrets, or Cloudinary API secrets in dashboard/browser configuration.
+
+Existing admin routes are:
+
+- `GET /api/admin/stats`
+- `PUT /api/admin/shipping-rates`
+- `GET /api/dashboard`
+- Product writes: `POST /api/products`, `PATCH /api/products/:id`, `DELETE /api/products/:id`, and `DELETE /api/products/:id/images/:index`. Product catalog and search `GET` routes are public.
+- Category writes: `POST /api/categories`, `PATCH /api/categories/:id`, and `DELETE /api/categories/:id`. Category listing is public.
+- Contact management: `GET /api/contact`, `GET /api/contact/new`, `GET /api/contact/search/:search`, `GET /api/contact/read`, `GET /api/contact/:id` (mark as read), and `DELETE /api/contact`. Creating a contact message is public.
+- Order management: `GET /api/orders`, `PATCH /api/orders/:id`, and `DELETE /api/orders/:id`. Guest order creation is the separately rate-limited public `POST /api/orders`.
+- User management: `GET /api/users`, `GET /api/users/search/:search`, `GET /api/users/filter`, `PATCH /api/users/:id`, and `DELETE /api/users/:id`. Customer profile routes require authentication and are not admin operations.
+
+Customer profile, legacy cart/favorites, user-order-list, and order-tracking routes remain authenticated and are not guest checkout endpoints. The guest flow does not make order lists, customer details, product writes, category writes, or order status management public.
+
+The API allows only exact HTTPS origins listed in `FRONTEND_URL`. Keep the current storefront origin and add `https://dashboard.elhoda.com` to that comma-separated allowlist when the dashboard is deployed, for example `https://store.example.com,https://dashboard.elhoda.com`. Do not use a wildcard, suffix matching, or `*`; an unlisted origin must remain blocked. The dashboard should send its Firebase bearer token; CORS credentials support is retained for compatibility, not a substitute for authorization. `api/.env.example` contains placeholders only.
+
+The public order endpoint uses the existing in-memory write limiter (20 requests per IP per hour). This protects a single process but is not shared across serverless instances or restarts; configure a shared rate-limit store at the host before production if the deployment uses multiple instances.
+
 ### Security, rollout, and recovery
 
 - Rotate every credential that has ever been committed or exposed, including Cloudinary, Firebase service-account, database, mail-provider, and token-signing credentials. Removing a file from the current Git index does **not** remove it from commit history. Review access logs and decide with repository owners whether to perform coordinated history rewriting; rotation is required regardless.
@@ -46,9 +82,9 @@ In Firebase Console, enable the sign-in providers actually used by the app and a
 - The built-in API rate limiter uses process memory. If deploying multiple API instances or requiring limits to persist across restarts, configure a shared rate-limit store before launch. Confirm configured limits are appropriate for legitimate storefront traffic.
 - Re-run `npm audit --omit=dev` for both projects immediately before release; dependency advisories change over time. Record the command output with the release evidence rather than relying on a prior audit result.
 - The API `.env` and the frontend development logs were tracked in Git and are now removed from the index while their local copies are preserved. API `node_modules` was also tracked despite being ignored; it is now removed from the index and remains installed locally. These index deletions must be included in the eventual cleanup commit.
-- Public order lookup by sequential ID is now authenticated and limited to the customer's own order; only verified Firebase email can claim an older guest order. Tracking returns status/item data rather than the customer's contact/address fields.
+- Order tracking and user-order listings remain Firebase-authenticated for legacy account owners; no unauthenticated customer order lookup is exposed.
 
-The checkout now requires a Firebase-authenticated customer. The API derives product prices from the current catalog and sets the cash-on-delivery payment method/status and initial order status itself; browser-provided totals/statuses are rejected. The current product model has an in-stock boolean rather than quantity inventory, so this validates availability but does not reserve or decrement stock. Add transactional inventory reservation before enabling quantity-based stock or concurrent limited-inventory sales.
+Checkout is guest-enabled. The API derives product prices and delivery fees from current server-side records and sets the cash-on-delivery payment method/status and initial order status itself; browser-provided totals/statuses are rejected. The current product model has an in-stock boolean rather than quantity inventory, so checkout validates availability but does not reserve or decrement stock. Add transactional inventory reservation before enabling quantity-based stock or concurrent limited-inventory sales.
 
 ## Cloudinary setup
 

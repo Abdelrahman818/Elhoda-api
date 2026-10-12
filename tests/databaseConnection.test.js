@@ -10,11 +10,13 @@ const mongoose = require('mongoose');
 const Products = require('../models/Products');
 const Orders = require('../models/Orders');
 const PendingImageDeletion = require('../models/PendingImageDeletion');
+const ShippingRates = require('../models/ShippingRates');
 const originalConnect = mongoose.connect;
 const originalState = mongoose.connection._readyState;
 const originalProductFind = Products.find;
 const originalOrdersCreateIndexes = Orders.createIndexes;
 const originalPendingCreateIndexes = PendingImageDeletion.createIndexes;
+const originalShippingCreateIndexes = ShippingRates.createIndexes;
 
 function loadDatabaseHelper() {
   const helperPath = require.resolve('../config/database');
@@ -73,6 +75,7 @@ test('clears a failed connection attempt so later requests can retry', async (t)
 test('deduplicates index initialization and retries it after a failure', async (t) => {
   const originalOrdersIndexes = Orders.createIndexes;
   const originalPendingIndexes = PendingImageDeletion.createIndexes;
+  const originalShippingIndexes = ShippingRates.createIndexes;
   let ordersIndexCalls = 0;
   let pendingIndexCalls = 0;
   let shouldFail = true;
@@ -84,9 +87,11 @@ test('deduplicates index initialization and retries it after a failure', async (
   PendingImageDeletion.createIndexes = async () => {
     pendingIndexCalls += 1;
   };
+  ShippingRates.createIndexes = async () => {};
   t.after(() => {
     Orders.createIndexes = originalOrdersIndexes;
     PendingImageDeletion.createIndexes = originalPendingIndexes;
+    ShippingRates.createIndexes = originalShippingIndexes;
   });
 
   const { ensureDatabaseIndexes } = loadDatabaseHelper();
