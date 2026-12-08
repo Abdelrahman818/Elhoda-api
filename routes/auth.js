@@ -1,21 +1,14 @@
 const express = require('express');
 const route = express.Router();
 
-const {
-  authorizingUser,
-  defineRole,
-} = require('../middleware/verifyUser');
+const { authorizingUser, defineRole } = require('../middleware/verifyUser');
 
-const {
-  syncUser,
-  logout,
-  getCurrentUser,
-} = require('../controllers/authController.js');
+const { register, login, logout, getCurrentUser } = require('../controllers/authController.js');
 
-route.post('/sync', authorizingUser, syncUser);
-
-route.get('/getRole', defineRole);
+route.post('/signup', register);
+route.post('/login', login);
+route.get('/getRole', authorizingUser, defineRole);
 route.get('/getCurrentUser', authorizingUser, getCurrentUser);
-route.post('/logout', logout);
+route.post('/logout', authorizingUser, logout);
 
 module.exports = route;

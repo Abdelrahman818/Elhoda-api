@@ -5,7 +5,6 @@ const runtime = validateRuntimeEnvironment();
 const mongoose = require('mongoose');
 const express = require('express');
 const cors = require('cors');
-const cookies = require('cookie-parser');
 const helmet = require('helmet');
 const path = require('path');
 const { connectToDatabase, ensureDatabaseIndexes } = require('./config/database');
@@ -24,12 +23,10 @@ app.use(cors({
     }
     return callback(null, false);
   },
-  credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
 }));
 app.use(express.json({ limit: '1mb' }));
-app.use(cookies());
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 app.get('/health/live', (req, res) => {

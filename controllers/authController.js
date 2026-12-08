@@ -1,109 +1,176 @@
 const Users = require('../models/Users');
+const Joi = require('joi');
+const bcrypt = require('bcrypt');
+const jwt = require('jsonwebtoken');
 
-async function syncUser(req, res) {
-  try {
-    // req.user is populated by the authorizingUser middleware using the Firebase token
-    if (!req.user || !req.user.uid) {
-      return res.status(401).json({ successful: false, msg: "Unauthorized" });
-    }
+const passwordHashRounds = 12;
+const dummyPasswordHash = bcrypt.hashSync('invalid-password-placeholder', passwordHashRounds);
 
-    const { uid, email, email_verified: emailVerified, name } = req.user;
+const registerSchema = Joi.object({
+  name: Joi.string().trim().min(1).max(120).required(),
+  email: Joi.string().trim().email({ tlds: { allow: false } }).max(254).required(),
+  password: Joi.string().min(8).max(72).required(),
+}).unknown(false);
 
-    // Check if user exists by firebaseUid
-    let user = await Users.findOne({ firebaseUid: uid });
-    
-    // Fallback mapping: If user doesn't have firebaseUid but matches by email
-    if (!user && email && emailVerified === true) {
-      const normalizedEmail = email.toLowerCase().trim();
-      const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      user = await Users.findOne({ email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') } });
-      
-      if (user) {
-        // Link the existing user with the firebaseUid
-        user.firebaseUid = uid;
-        await user.save();
-      }
-    }
+const loginSchema = Joi.object({
+  email: Joi.string().trim().email({ tlds: { allow: false } }).max(254).required(),
+  password: Joi.string().required(),
+}).unknown(false);
 
-    if (!user && email && emailVerified !== true) {
-      const normalizedEmail = email.toLowerCase().trim();
-      const escapedEmail = normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const existingEmailUser = await Users.findOne({
-        email: { $regex: new RegExp(`^${escapedEmail}$`, 'i') },
-      });
-      if (existingEmailUser) {
-        return res.status(403).json({
-          successful: false,
-          msg: 'Verify your email before linking this account',
-        });
-      }
-    }
-
-    if (!user) {
-      // Create new user if they don't exist
-      user = new Users({
-        firebaseUid: uid,
-        email: email ? email.toLowerCase().trim() : '',
-        name: name || email?.split('@')[0] || 'User',
-      });
-      await user.save();
-    }
-
-    return res.status(200).json({
-      successful: true,
-      msg: 'User synced successfully',
-      data: user,
-    });
-  } catch (error) {
-    console.error("syncUser error:", error);
-    return res.status(500).json({
-      successful: false,
-      msg: error.message,
-    });
+function validateCredentials(schema, body) {
+  const { error, value } = schema.validate(body, { abortEarly: true });
+  if (error) return { error: error.details[0].message };
+  if (Buffer.byteLength(value.password, 'utf8') > 72) {
+    return { error: 'Password must be no more than 72 bytes' };
   }
+  value.email = value.email.toLowerCase();
+  return { value };
 }
 
-function logout(req, res) {
-  // With Firebase Auth, the token is managed by the client.
-  // The backend just sends a success response.
-  return res.status(200).json({
-    successful: true,
-    msg: 'logged out',
+function findUserByEmail(email) {
+  const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return Users.findOne({
+    email: { $regex: `^${escapedEmail}$`, $options: 'i' },
   });
 }
 
-async function getCurrentUser(req, res) {
+function createAccessToken(user) {
+  return jwt.sign(
+    { ver: user.authVersion || 0 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: String(user._id),
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+      expiresIn: '7d',
+    }
+  );
+}
+
+function safeUser(user) {
+  return {
+    _id: user._id,
+    name: user.name,
+    email: user.email,
+    isAdmin: user.isAdmin === true,
+    phone: user.phone,
+    address: user.address,
+    governorate: user.governorate,
+  };
+}
+
+async function register(req, res) {
   try {
-    // req.userId is set by the authorizingUser middleware
-    if (!req.userId) {
-      return res.status(401).json({
+    const { error, value } = validateCredentials(registerSchema, req.body);
+    if (error) {
+      return res.status(400).json({ successful: false, msg: error });
+    }
+
+    const existingUser = await findUserByEmail(value.email).select('+pwd');
+    if (existingUser) {
+      return res.status(409).json({
         successful: false,
-        msg: 'Unauthorized',
+        msg: 'An account with this email already exists',
       });
     }
 
-    const user = await Users.findById(req.userId).select('-pwd');
-    if (!user) {
-      return res.status(404).json({
+    const user = await Users.create({
+      name: value.name,
+      email: value.email,
+      pwd: await bcrypt.hash(value.password, passwordHashRounds),
+      isAdmin: false,
+    });
+
+    return res.status(201).json({
+      successful: true,
+      data: {
+        token: createAccessToken(user),
+        user: safeUser(user),
+      },
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
         successful: false,
-        msg: 'User not found',
+        msg: 'An account with this email already exists',
+      });
+    }
+    console.error('Account registration failed', { error: error.name || 'Error' });
+    return res.status(500).json({
+      successful: false,
+      msg: 'Unable to create account right now',
+    });
+  }
+}
+
+async function login(req, res) {
+  try {
+    const { error, value } = validateCredentials(loginSchema, req.body);
+    if (error) {
+      return res.status(400).json({ successful: false, msg: error });
+    }
+
+    const user = await findUserByEmail(value.email).select('+pwd +authVersion');
+    const passwordMatches = await bcrypt.compare(value.password, user?.pwd || dummyPasswordHash);
+    if (!user || !passwordMatches || user.isActive === false) {
+      return res.status(401).json({
+        successful: false,
+        msg: 'Email or password is incorrect',
       });
     }
 
     return res.status(200).json({
       successful: true,
-      data: user,
+      data: {
+        token: createAccessToken(user),
+        user: safeUser(user),
+      },
     });
   } catch (error) {
+    console.error('Account login failed', { error: error.name || 'Error' });
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: 'Unable to sign in right now',
     });
   }
 }
 
+async function logout(req, res) {
+  try {
+    const result = await Users.updateOne(
+      { _id: req.userId },
+      { $inc: { authVersion: 1 } }
+    );
+    if (result.matchedCount !== 1) {
+      return res.status(401).json({
+        successful: false,
+        msg: 'Account no longer exists',
+      });
+    }
+    return res.status(200).json({
+      successful: true,
+      msg: 'Logged out successfully',
+    });
+  } catch (error) {
+    console.error('Account logout failed', { error: error.name || 'Error' });
+    return res.status(500).json({
+      successful: false,
+      msg: 'Unable to log out right now',
+    });
+  }
+}
+
+async function getCurrentUser(req, res) {
+  return res.status(200).json({
+    successful: true,
+    data: safeUser(req.user),
+  });
+}
+
 module.exports = {
-  syncUser,
+  register,
+  login,
   logout,
   getCurrentUser,
-}
+};

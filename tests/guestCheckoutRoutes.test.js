@@ -1,10 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const jwt = require('jsonwebtoken');
 
 process.env.NODE_ENV = 'test';
 process.env.FRONTEND_URL = 'https://store.example.test';
 process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
+process.env.TOKEN_SECRET_KEY = 'unit-test-api-secret-that-is-not-a-real-credential';
 
 const mongoose = require('mongoose');
 const Products = require('../models/Products');
@@ -12,7 +14,6 @@ const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const ShippingRates = require('../models/ShippingRates');
 const Categories = require('../models/Categories');
-const admin = require('../firebase-admin');
 const { app } = require('../connection');
 
 async function startTestServer(t) {
@@ -111,26 +112,23 @@ test('creates orders only for authenticated users and associates the account', a
     find: Products.find,
     save: Orders.prototype.save,
     shippingFindOne: ShippingRates.findOne,
-    findUser: Users.findOne,
+    findUserById: Users.findById,
     updateUser: Users.findByIdAndUpdate,
-    auth: admin.auth,
   };
   const userId = '507f1f77bcf86cd799439012';
-  admin.auth = () => ({
-    verifyIdToken: async (token) => {
-      assert.equal(token, 'valid-order-token');
-      return {
-        uid: 'firebase-customer-uid',
+  Users.findById = (id) => {
+    assert.equal(id, userId);
+    return {
+      select: async () => ({
+        _id: userId,
+        name: 'Customer',
         email: 'customer@example.test',
-        email_verified: true,
-      };
-    },
-  });
-  Users.findOne = async (filter) => (
-    filter.firebaseUid === 'firebase-customer-uid'
-      ? { _id: userId, isAdmin: false }
-      : null
-  );
+        isAdmin: false,
+        isActive: true,
+        authVersion: 0,
+      }),
+    };
+  };
   let savedProfile;
   Users.findByIdAndUpdate = async (id, profile, options) => {
     savedProfile = { id, profile, options };
@@ -156,18 +154,27 @@ test('creates orders only for authenticated users and associates the account', a
     Products.find = originals.find;
     Orders.prototype.save = originals.save;
     ShippingRates.findOne = originals.shippingFindOne;
-    Users.findOne = originals.findUser;
+    Users.findById = originals.findUserById;
     Users.findByIdAndUpdate = originals.updateUser;
-    admin.auth = originals.auth;
   });
 
   const baseUrl = await startTestServer(t);
+  const token = jwt.sign(
+    { ver: 0 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: userId,
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
   const response = await fetch(`${baseUrl}/api/orders`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': '6c06dabb-bf1a-430d-89c5-2851723d0570',
-      Authorization: 'Bearer valid-order-token',
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       name: 'Guest Customer',

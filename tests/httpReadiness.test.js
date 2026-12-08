@@ -98,7 +98,7 @@ test('rate-limits authentication requests after the configured threshold', async
   const baseUrl = await startTestServer(t);
   let lastResponse;
   for (let request = 0; request < 31; request += 1) {
-    lastResponse = await fetch(`${baseUrl}/api/auth/sync`, {
+    lastResponse = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',

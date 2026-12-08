@@ -5,15 +5,12 @@ const schema = mongoose.Schema({
   email: {
     type: String,
     unique: true,
-  },
-  firebaseUid: {
-    type: String,
-    unique: true,
-    sparse: true,
+    required: true,
   },
   pwd: {
     type: String,
     select: false,
+    required: true,
   },
   isAdmin: {
     type: Boolean,
@@ -34,7 +31,12 @@ const schema = mongoose.Schema({
   isActive: {
     type: Boolean,
     default: true,
-  }
+  },
+  authVersion: {
+    type: Number,
+    default: 0,
+    select: false,
+  },
 }, {
   timestamps: true,
   toJSON: {

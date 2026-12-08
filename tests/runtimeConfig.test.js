@@ -12,8 +12,6 @@ const productionEnvironment = {
   DATABASE_CONNECTION_STRING: 'mongodb+srv://example.invalid/elhoda',
   FRONTEND_URL: 'https://store.example.com',
   TOKEN_SECRET_KEY: 'a'.repeat(64),
-  FIREBASE_PROJECT_ID: 'elhoda-production',
-  GOOGLE_APPLICATION_CREDENTIALS: '/var/run/secrets/firebase.json',
   CLOUDINARY_CLOUD_NAME: 'elhoda',
   CLOUDINARY_API_KEY: 'test-api-key',
   CLOUDINARY_API_SECRET: 'test-api-secret',
@@ -37,18 +35,6 @@ test('requires secrets and HTTPS origins in production', () => {
   assert.throws(
     () => validateRuntimeEnvironment({ ...productionEnvironment, TOKEN_SECRET_KEY: 'short' }),
     /at least 32 characters/
-  );
-  assert.throws(
-    () => validateRuntimeEnvironment({ ...productionEnvironment, GOOGLE_APPLICATION_CREDENTIALS: '' }),
-    /Firebase Admin credentials/
-  );
-  assert.deepEqual(
-    validateRuntimeEnvironment({
-      ...productionEnvironment,
-      GOOGLE_APPLICATION_CREDENTIALS: '',
-      FIREBASE_USE_APPLICATION_DEFAULT_CREDENTIALS: 'true',
-    }).frontendOrigins,
-    ['https://store.example.com']
   );
 });
 

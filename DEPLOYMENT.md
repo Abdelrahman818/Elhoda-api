@@ -10,7 +10,7 @@ Do not treat a successful build as production readiness. Complete and verify eac
 
 ### Environment and service configuration
 
-Use Node.js 22 or newer for the API (required by the selected Firebase Admin SDK version) and Node.js 20.9 or newer for the Next.js frontend build/runtime.
+Use Node.js 22 or newer for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime.
 
 Configure these variables in the **API host's protected environment settings**:
 
@@ -21,8 +21,6 @@ Configure these variables in the **API host's protected environment settings**:
 | `DATABASE_CONNECTION_STRING` | Yes | Production MongoDB URI; use a least-privilege application user. |
 | `FRONTEND_URL` | Yes | Comma-separated exact HTTPS origins, without paths or trailing slashes. |
 | `TOKEN_SECRET_KEY` | Yes | Random secret of at least 32 characters; store and rotate via the host's secret manager. |
-| `FIREBASE_PROJECT_ID` | Yes | The Firebase project used by the deployed frontend. |
-| `FIREBASE_SERVICE_ACCOUNT_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`, or `FIREBASE_USE_APPLICATION_DEFAULT_CREDENTIALS=true` | Yes | Use a protected service-account secret or the host's workload identity/ADC. Never commit the key file. |
 | `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary account/environment name. |
 | `CLOUDINARY_API_KEY` | Yes | Cloudinary server API key. |
 | `CLOUDINARY_API_SECRET` | Yes | Cloudinary server API secret; never expose to the browser. |
@@ -30,17 +28,17 @@ Configure these variables in the **API host's protected environment settings**:
 | `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. |
 | `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
 
-The frontend deployment needs `NEXT_PUBLIC_BASE_API_URL` pointing to the public HTTPS API URL, plus all `NEXT_PUBLIC_FIREBASE_*` browser configuration values in [`Elhodah-frontend/.env.example`](../Elhodah-frontend/.env.example) available at build time. Firebase browser config is not a server credential; do not put Cloudinary credentials in any `NEXT_PUBLIC_*` variable. This API template is [`.env.example`](./.env.example); both examples contain names/placeholders only.
+The storefront and dashboard deployments need `NEXT_PUBLIC_BASE_API_URL` pointing to the public HTTPS API URL. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).
 
-In Firebase Console, enable the sign-in providers actually used by the app and add the production storefront domain (and any real admin domain) to Authentication's authorized domains. Confirm the service account belongs to the same Firebase project. In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
+In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
 
 ### Customer checkout and the separate admin dashboard
 
-The storefront supports unauthenticated catalog browsing, but creating any new cash-on-delivery order requires a valid Firebase ID token for a registered user. `POST /api/orders` accepts only customer/contact/address/governorate/notes and product IDs, quantities, and selected options; the API associates the order with the authenticated account and rejects unauthenticated requests. It looks up current product prices and boolean stock availability, resolves the delivery estimate from MongoDB, and saves price snapshots, subtotal, delivery fee, and final COD total. It does not decrement stock because the product schema has only a boolean availability flag. The checkout request requires a UUIDv4 `Idempotency-Key`; reuse the same key for retries of one submission. Success responses contain only the order reference and calculated totals, not customer details. New orders are tracked through the authenticated owner-only `GET /api/orders/track/:orderId` route. The capability-key `GET /api/orders/guest-track/:orderId` route remains for tracking legacy guest orders; it returns only the order reference, status, and creation time. Keep that legacy key in session-scoped browser storage and send it as a header, never in the URL.
+The storefront supports unauthenticated catalog browsing, but creating any new cash-on-delivery order requires a valid API-issued bearer token for an active account. `POST /api/orders` accepts only customer/contact/address/governorate/notes and product IDs, quantities, and selected options; the API associates the order with the authenticated account and rejects unauthenticated requests. It looks up current product prices and boolean stock availability, resolves the delivery estimate from MongoDB, and saves price snapshots, subtotal, delivery fee, and final COD total. It does not decrement stock because the product schema has only a boolean availability flag. The checkout request requires a UUIDv4 `Idempotency-Key`; reuse the same key for retries of one submission. Success responses contain only the order reference and calculated totals, not customer details. New orders are tracked through the authenticated owner-only `GET /api/orders/track/:orderId` route. The capability-key `GET /api/orders/guest-track/:orderId` route remains for tracking legacy guest orders; it returns only the order reference, status, and creation time. Keep that legacy key in session-scoped browser storage and send it as a header, never in the URL.
 
-Admin authorization uses the matching MongoDB user's `isAdmin: true` flag as its sole role source. Firebase Admin must first verify the ID token; the `admin` custom claim alone never grants API access. The role endpoint reports that same MongoDB role. Existing accounts are linked by Firebase UID, or by an email match only when Firebase marks the token email verified; an unverified email cannot link an existing account. Assign or review admin roles only through the established trusted administrative process, never through client profile updates or account synchronization.
+Admin authorization uses the MongoDB user's `isAdmin: true` flag as its sole role source. The API verifies its own HMAC-signed JWT locally using `TOKEN_SECRET_KEY` and looks up the current user role for protected operations. Public registration always creates a customer account; only a trusted administrator may promote an account. There is no account synchronization or identity linking.
 
-Delivery fees are estimates entered by an administrator; there is no direct DHL or Bosta quote integration. Before checkout can be submitted, configure at least one area using the admin-only `PUT /api/admin/shipping-rates` endpoint with a Firebase ID token for an account authorized as an admin:
+Delivery fees are estimates entered by an administrator; there is no direct DHL or Bosta quote integration. Before checkout can be submitted, configure at least one area using the admin-only `PUT /api/admin/shipping-rates` endpoint with an API bearer token for an account authorized as an admin:
 
 ```json
 {
@@ -51,7 +49,7 @@ Delivery fees are estimates entered by an administrator; there is no direct DHL 
 }
 ```
 
-`GET /api/orders/shipping-rates` exposes only the configured area names and fee estimates. Until rates are configured, checkout is disabled. The separate dashboard should call the protected admin APIs with `Authorization: Bearer <Firebase ID token>`; the API validates the token with Firebase Admin and requires the corresponding MongoDB user to be an administrator. Configure Firebase Authentication in the dashboard using the same Firebase project and never place Firebase service-account credentials, token secrets, or Cloudinary API secrets in dashboard/browser configuration.
+`GET /api/orders/shipping-rates` exposes only the configured area names and fee estimates. Until rates are configured, checkout is disabled. The separate dashboard should call protected admin APIs with `Authorization: Bearer <API JWT>`; the API verifies the token locally and requires the corresponding MongoDB user to be an administrator. Never place the API signing secret or Cloudinary API secrets in dashboard/browser configuration.
 
 Existing admin routes are:
 
@@ -70,13 +68,13 @@ Order status transitions currently allow `pending → in delivery` or `cancelled
 
 Customer profile, cart/favorites, user-order-list, order creation, and account-based order-tracking routes require authentication. The legacy guest tracking route requires the original checkout UUIDv4 key and returns no customer or product details. No customer details, product writes, category writes, order lists, or order status management are public.
 
-The API allows only exact HTTPS origins listed in `FRONTEND_URL`. Keep the current storefront origin and add `https://dashboard.elhoda.com` to that comma-separated allowlist when the dashboard is deployed, for example `https://store.example.com,https://dashboard.elhoda.com`. Do not use a wildcard, suffix matching, or `*`; an unlisted origin must remain blocked. The dashboard should send its Firebase bearer token; CORS credentials support is retained for compatibility, not a substitute for authorization. [`.env.example`](./.env.example) contains placeholders only.
+The API allows only exact HTTPS origins listed in `FRONTEND_URL`. Keep the current storefront origin and add `https://dashboard.elhoda.com` to that comma-separated allowlist when the dashboard is deployed, for example `https://store.example.com,https://dashboard.elhoda.com`. Do not use a wildcard, suffix matching, or `*`; an unlisted origin must remain blocked. Authentication uses explicit bearer headers, not cookies. [`.env.example`](./.env.example) contains placeholders only.
 
 The order endpoint uses the existing in-memory write limiter (20 requests per IP per hour), in addition to requiring authentication. This protects a single process but is not shared across serverless instances or restarts; configure a shared rate-limit store at the host before production if the deployment uses multiple instances.
 
 ### Security, rollout, and recovery
 
-- Rotate every credential that has ever been committed or exposed, including Cloudinary, Firebase service-account, database, mail-provider, and token-signing credentials. Removing a file from the current Git index does **not** remove it from commit history. Review access logs and decide with repository owners whether to perform coordinated history rewriting; rotation is required regardless.
+- Rotate every credential that has ever been committed or exposed, including Cloudinary, database, mail-provider, and token-signing credentials. Removing a file from the current Git index does **not** remove it from commit history. Review access logs and decide with repository owners whether to perform coordinated history rewriting; rotation is required regardless.
 - Ensure `.env` files, service-account keys, logs, build outputs, and local uploads are ignored and not tracked. The API `.env` and frontend development log files are untracked from the current index but retained locally. Confirm this is reflected in the eventual commit.
 - Serve both sites over HTTPS. Set `FRONTEND_URL` to the exact browser origins, and configure the proxy setting only after confirming the host's topology. Health probes: `GET /health/live` for process liveness and `GET /health/ready` for readiness (returns 503 until MongoDB is connected).
 - Deploy to a staging environment first. Verify admin authentication, product/category upload, image replacement/removal, storefront image delivery, checkout pricing, order status, email (if enabled), and logs. Confirm failed DB/provider requests do not leave inconsistent product records.
@@ -86,7 +84,7 @@ The order endpoint uses the existing in-memory write limiter (20 requests per IP
 - The built-in API rate limiter uses process memory. If deploying multiple API instances or requiring limits to persist across restarts, configure a shared rate-limit store before launch. Confirm configured limits are appropriate for legitimate storefront traffic.
 - Re-run `npm audit --omit=dev` for both projects immediately before release; dependency advisories change over time. Record the command output with the release evidence rather than relying on a prior audit result.
 - The API `.env` and the frontend development logs were tracked in Git and are now removed from the index while their local copies are preserved. API `node_modules` was also tracked despite being ignored; it is now removed from the index and remains installed locally. These index deletions must be included in the eventual cleanup commit.
-- New-order tracking and user-order listings require Firebase authentication and owner matching. The legacy guest capability route requires its original random checkout key; lookup by sequential order number alone is unavailable.
+- New-order tracking and user-order listings require API authentication and owner matching. The legacy guest capability route requires its original random checkout key; lookup by sequential order number alone is unavailable.
 
 Order creation requires an authenticated user. The API derives product prices and delivery fees from current server-side records and sets the cash-on-delivery payment method/status and initial order status itself; browser-provided totals/statuses are rejected. The current product model has an in-stock boolean rather than quantity inventory, so checkout validates availability but does not reserve or decrement stock. Add transactional inventory reservation before enabling quantity-based stock or concurrent limited-inventory sales.
 
@@ -127,4 +125,4 @@ Cloudinary deletions are persisted in MongoDB and retried with exponential backo
 
 Investigate `cleanupPending` responses and inspect the `pendingimagedeletions` collection (`publicId`, `context`, `attempts`, `nextAttemptAt`, `lastError`) when retries continue; do not manually delete assets until references across products and categories have been checked. Product/category records are saved or removed before old Cloudinary assets are queued for deletion. There remains a narrow cross-service race if an asset is re-referenced after the final reference check but before Cloudinary deletion; normal upload workflows generate unique IDs, and migration uses deterministic IDs only for retrying the same record/image.
 
-The legacy Gmail verification helper is not mounted on an API route, and no active email verification flow is implemented by the API. A mocked unit test exercises its Nodemailer call path without sending email; configure and verify a real transactional email provider only after selecting and implementing the production flow. Automated tests do not make real Cloudinary, MongoDB, Firebase, or email-provider requests.
+The legacy Gmail verification helper is not mounted on an API route, and no active email verification flow is implemented by the API. A mocked unit test exercises its Nodemailer call path without sending email; configure and verify a real transactional email provider only after selecting and implementing the production flow. Automated tests do not make real Cloudinary, MongoDB, or email-provider requests.

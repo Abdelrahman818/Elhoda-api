@@ -344,13 +344,9 @@ async function getOrderByOrderId(req, res) {
       });
     }
 
-    const ownership = [{ user: req.userId }];
-    if (req.user.email && req.user.email_verified === true) {
-      ownership.push({ user: null, email: req.user.email });
-    }
     const order = await Orders.findOne({
       orderId: parsedOrderId,
-      $or: ownership,
+      user: req.userId,
     }).populate('products.product', 'title');
 
     if (!order) {

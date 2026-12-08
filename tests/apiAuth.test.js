@@ -1,0 +1,332 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const jwt = require('jsonwebtoken');
+
+const Users = require('../models/Users');
+const authController = require('../controllers/authController');
+const { authorizingUser, verifyAdmin, defineRole } = require('../middleware/verifyUser');
+
+const originalTokenSecret = process.env.TOKEN_SECRET_KEY;
+process.env.TOKEN_SECRET_KEY = 'unit-test-api-secret-that-is-not-a-real-credential';
+
+test.after(() => {
+  if (originalTokenSecret === undefined) delete process.env.TOKEN_SECRET_KEY;
+  else process.env.TOKEN_SECRET_KEY = originalTokenSecret;
+});
+
+function mockResponse() {
+  return {
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+}
+
+function makeRequest(token) {
+  return {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  };
+}
+
+function mockUserQuery(user) {
+  return {
+    select: async () => user,
+  };
+}
+
+test('registers a customer with a hashed password and API-signed access token', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  let createdData;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+  });
+
+  Users.findOne = () => ({ select: async () => null });
+  Users.create = async (data) => {
+    createdData = data;
+    return { ...data, _id: 'customer-record-id', authVersion: 0 };
+  };
+
+  const res = mockResponse();
+  await authController.register({
+    body: {
+      name: 'Customer',
+      email: 'Customer@example.test',
+      password: 'secure-password-1',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(res.body.successful, true);
+  assert.notEqual(createdData.pwd, 'secure-password-1');
+  assert.equal(await require('bcrypt').compare('secure-password-1', createdData.pwd), true);
+  assert.equal(res.body.data.user.isAdmin, false);
+  assert.equal(res.body.data.user.pwd, undefined);
+  const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY, {
+    algorithms: ['HS256'],
+    issuer: 'elhoda-api',
+    audience: 'elhoda-client',
+  });
+  assert.equal(payload.sub, 'customer-record-id');
+  assert.equal(payload.ver, 0);
+});
+
+test('authenticates with the stored password and does not reveal whether an email exists', async (t) => {
+  const bcrypt = require('bcrypt');
+  const originalFindOne = Users.findOne;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+  });
+
+  const user = {
+    _id: 'customer-record-id',
+    name: 'Customer',
+    email: 'customer@example.test',
+    pwd: await bcrypt.hash('secure-password-1', 4),
+    authVersion: 2,
+    isActive: true,
+    isAdmin: false,
+  };
+  let selectedFields;
+  Users.findOne = () => ({
+    select(fields) {
+      selectedFields = fields;
+      return Promise.resolve(user);
+    },
+  });
+
+  const res = mockResponse();
+  await authController.login({
+    body: { email: 'CUSTOMER@example.test', password: 'secure-password-1' },
+  }, res);
+
+  assert.equal(selectedFields, '+pwd +authVersion');
+  assert.equal(res.statusCode, 200);
+  const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY);
+  assert.equal(payload.sub, 'customer-record-id');
+  assert.equal(payload.ver, 2);
+
+  const wrongPasswordResponse = mockResponse();
+  await authController.login({
+    body: { email: 'customer@example.test', password: 'wrong-password-1' },
+  }, wrongPasswordResponse);
+  assert.equal(wrongPasswordResponse.statusCode, 401);
+  assert.equal(wrongPasswordResponse.body.msg, 'Email or password is incorrect');
+
+  Users.findOne = () => ({ select: async () => null });
+  const missingUserResponse = mockResponse();
+  await authController.login({
+    body: { email: 'missing@example.test', password: 'secure-password-1' },
+  }, missingUserResponse);
+  assert.equal(missingUserResponse.statusCode, 401);
+  assert.equal(missingUserResponse.body.msg, wrongPasswordResponse.body.msg);
+});
+
+test('does not let public registration claim an existing account without a password', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+  });
+
+  Users.findOne = () => ({
+    select: async () => ({ _id: 'legacy-account-id', email: 'existing@example.test' }),
+  });
+  Users.create = async () => assert.fail('an existing account must never be replaced');
+  const res = mockResponse();
+  await authController.register({
+    body: {
+      name: 'Account claimant',
+      email: 'existing@example.test',
+      password: 'new-account-password',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.body.successful, false);
+});
+
+test('accepts a valid API token and attaches the current database user', async (t) => {
+  const originalFindById = Users.findById;
+  t.after(() => {
+    Users.findById = originalFindById;
+  });
+
+  const user = {
+    _id: 'customer-record-id',
+    name: 'Customer',
+    email: 'customer@example.test',
+    isAdmin: false,
+    isActive: true,
+    authVersion: 3,
+  };
+  let selectedFields;
+  Users.findById = (id) => {
+    assert.equal(id, user._id);
+    return {
+      select(fields) {
+        selectedFields = fields;
+        return Promise.resolve(user);
+      },
+    };
+  };
+  const token = jwt.sign(
+    { ver: 3 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: user._id,
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  const req = makeRequest(token);
+  const res = mockResponse();
+  let nextCalled = false;
+  await authorizingUser(req, res, () => { nextCalled = true; });
+
+  assert.equal(nextCalled, true);
+  assert.equal(selectedFields.includes('+authVersion'), true);
+  assert.equal(req.userId, user._id);
+  assert.equal(req.isAdmin, false);
+  assert.equal(res.statusCode, null);
+});
+
+test('rejects invalid, expired, inactive, and revoked tokens', async (t) => {
+  const originalFindById = Users.findById;
+  const originalConsoleError = console.error;
+  t.after(() => {
+    Users.findById = originalFindById;
+    console.error = originalConsoleError;
+  });
+  console.error = () => {};
+
+  const invalidResponse = mockResponse();
+  await authorizingUser(makeRequest('invalid-token'), invalidResponse, () => {
+    assert.fail('invalid token must not continue');
+  });
+  assert.equal(invalidResponse.statusCode, 401);
+
+  const tokenFor = (version) => jwt.sign(
+    { ver: version },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: 'customer-record-id',
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+      expiresIn: -1,
+    }
+  );
+  const expiredResponse = mockResponse();
+  await authorizingUser(makeRequest(tokenFor(0)), expiredResponse, () => {
+    assert.fail('expired token must not continue');
+  });
+  assert.equal(expiredResponse.statusCode, 401);
+
+  Users.findById = () => mockUserQuery({
+    _id: 'customer-record-id',
+    isAdmin: false,
+    isActive: false,
+    authVersion: 0,
+  });
+  const activeToken = jwt.sign(
+    { ver: 0 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: 'customer-record-id',
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  const inactiveResponse = mockResponse();
+  await authorizingUser(makeRequest(activeToken), inactiveResponse, () => {
+    assert.fail('inactive user must not continue');
+  });
+  assert.equal(inactiveResponse.statusCode, 401);
+
+  Users.findById = () => mockUserQuery({
+    _id: 'customer-record-id',
+    isAdmin: false,
+    isActive: true,
+    authVersion: 1,
+  });
+  const revokedResponse = mockResponse();
+  await authorizingUser(makeRequest(activeToken), revokedResponse, () => {
+    assert.fail('revoked token must not continue');
+  });
+  assert.equal(revokedResponse.statusCode, 401);
+});
+
+test('admin access uses the current database role, not a client-provided claim', async (t) => {
+  const originalFindById = Users.findById;
+  t.after(() => {
+    Users.findById = originalFindById;
+  });
+
+  const token = jwt.sign(
+    { ver: 0, isAdmin: true },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: 'customer-record-id',
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  Users.findById = () => mockUserQuery({
+    _id: 'customer-record-id',
+    isAdmin: false,
+    isActive: true,
+    authVersion: 0,
+  });
+
+  const roleResponse = mockResponse();
+  let roleNextCalled = false;
+  const roleRequest = makeRequest(token);
+  await authorizingUser(roleRequest, roleResponse, () => {
+    roleNextCalled = true;
+    defineRole(roleRequest, roleResponse);
+  });
+  assert.equal(roleNextCalled, true);
+  assert.equal(roleResponse.body.isAdmin, false);
+
+  const adminResponse = mockResponse();
+  let adminNextCalled = false;
+  await verifyAdmin(makeRequest(token), adminResponse, () => { adminNextCalled = true; });
+  assert.equal(adminNextCalled, false);
+  assert.equal(adminResponse.statusCode, 403);
+});
+
+test('logout invalidates existing tokens by incrementing the account token version', async (t) => {
+  const originalUpdateOne = Users.updateOne;
+  t.after(() => {
+    Users.updateOne = originalUpdateOne;
+  });
+
+  let update;
+  Users.updateOne = async (...args) => {
+    update = args;
+    return { matchedCount: 1 };
+  };
+  const res = mockResponse();
+  await authController.logout({ userId: 'customer-record-id' }, res);
+
+  assert.deepEqual(update, [
+    { _id: 'customer-record-id' },
+    { $inc: { authVersion: 1 } },
+  ]);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.successful, true);
+});

@@ -10,7 +10,6 @@ const {
   getMatchedUsers,
   filteredUsers,
 } = require('../controllers/usersController');
-const { syncUser } = require('../controllers/authController');
 const {
   getUserFavs,
   addToFav,
@@ -161,33 +160,6 @@ test('profile updates use req.userId and reject privileged fields', async (t) =>
     body: { isAdmin: true },
   }, invalidResponse);
   assert.equal(invalidResponse.statusCode, 400);
-});
-
-test('user sync never serializes a legacy password field', async (t) => {
-  const originalFindOne = Users.findOne;
-  t.after(() => {
-    Users.findOne = originalFindOne;
-  });
-
-  const legacyUser = new Users({
-    name: 'Legacy customer',
-    email: 'legacy@example.test',
-    firebaseUid: 'firebase-user-id',
-    pwd: 'stored-hash',
-  });
-  Users.findOne = async () => legacyUser;
-
-  const res = mockResponse();
-  await syncUser({
-    user: {
-      uid: 'firebase-user-id',
-      email: 'legacy@example.test',
-      email_verified: true,
-    },
-  }, res);
-
-  assert.equal(res.statusCode, 200);
-  assert.equal(JSON.parse(JSON.stringify(res.body)).data.pwd, undefined);
 });
 
 test('admin user list, search, and filters exclude legacy password fields', async (t) => {

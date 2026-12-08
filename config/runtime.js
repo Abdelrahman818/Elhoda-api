@@ -2,7 +2,6 @@ const REQUIRED_PRODUCTION_VARIABLES = [
   'DATABASE_CONNECTION_STRING',
   'FRONTEND_URL',
   'TOKEN_SECRET_KEY',
-  'FIREBASE_PROJECT_ID',
   'CLOUDINARY_CLOUD_NAME',
   'CLOUDINARY_API_KEY',
   'CLOUDINARY_API_SECRET',
@@ -59,27 +58,9 @@ function validateRuntimeEnvironment(env = process.env) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
   }
 
-  if (
-    !env.FIREBASE_SERVICE_ACCOUNT_KEY &&
-    !env.GOOGLE_APPLICATION_CREDENTIALS &&
-    env.FIREBASE_USE_APPLICATION_DEFAULT_CREDENTIALS !== 'true'
-  ) {
-    throw new Error(
-      'Firebase Admin credentials are required in production (service account key or application default credentials)'
-    );
-  }
-
   const tokenSecret = env.TOKEN_SECRET_KEY;
   if (tokenSecret.length < 32) {
     throw new Error('TOKEN_SECRET_KEY must be at least 32 characters in production');
-  }
-
-  if (env.FIREBASE_SERVICE_ACCOUNT_KEY) {
-    try {
-      JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_KEY);
-    } catch {
-      throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY must contain valid JSON');
-    }
   }
 
   const port = Number(env.PORT || 8080);

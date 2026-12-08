@@ -111,7 +111,7 @@ test('role changes use a separate endpoint and create an audit record', async (t
   await updateUserRole({
     userId: actorId,
     params: { id: targetId },
-    body: { isAdmin: true, firebaseUid: 'attacker-controlled' },
+    body: { isAdmin: true, authVersion: 99 },
   }, unexpectedField);
   assert.equal(unexpectedField.statusCode, 400);
 });

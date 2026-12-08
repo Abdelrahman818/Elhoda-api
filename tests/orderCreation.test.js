@@ -317,15 +317,11 @@ test('keeps customer order tracking scoped to the authenticated owner', async (t
   await getOrderByOrderId({
     params: { orderId: 'ord-0012' },
     userId: '507f1f77bcf86cd799439012',
-    user: { email: 'customer@example.test', email_verified: true },
   }, res);
 
   assert.deepEqual(query, {
     orderId: 12,
-    $or: [
-      { user: '507f1f77bcf86cd799439012' },
-      { user: null, email: 'customer@example.test' },
-    ],
+    user: '507f1f77bcf86cd799439012',
   });
   assert.equal(res.body.data.totalPrice, 80);
   assert.equal(res.body.data.orderNumber, 'ord-0012');
