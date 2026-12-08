@@ -5,7 +5,7 @@
   "license": "ISC",
   "author": "El3ergany",
   "type": "commonjs",
-  "main": "connection.js",
+  "main": "index.js",
   "scripts": {
     "start": "node connection.js",
     "dev": "nodemon connection.js",
