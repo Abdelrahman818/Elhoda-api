@@ -9,12 +9,19 @@ process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
 const mongoose = require('mongoose');
 const Products = require('../models/Products');
 const Orders = require('../models/Orders');
+const Users = require('../models/Users');
+const Contacts = require('../models/Contact');
+const AdminAuditLog = require('../models/AdminAuditLog');
 const PendingImageDeletion = require('../models/PendingImageDeletion');
 const ShippingRates = require('../models/ShippingRates');
 const originalConnect = mongoose.connect;
 const originalState = mongoose.connection._readyState;
 const originalProductFind = Products.find;
+const originalProductsCreateIndexes = Products.createIndexes;
 const originalOrdersCreateIndexes = Orders.createIndexes;
+const originalUsersCreateIndexes = Users.createIndexes;
+const originalContactsCreateIndexes = Contacts.createIndexes;
+const originalAdminAuditCreateIndexes = AdminAuditLog.createIndexes;
 const originalPendingCreateIndexes = PendingImageDeletion.createIndexes;
 const originalShippingCreateIndexes = ShippingRates.createIndexes;
 
@@ -75,9 +82,14 @@ test('clears a failed connection attempt so later requests can retry', async (t)
 test('deduplicates index initialization and retries it after a failure', async (t) => {
   const originalOrdersIndexes = Orders.createIndexes;
   const originalPendingIndexes = PendingImageDeletion.createIndexes;
+  const originalProductsIndexes = Products.createIndexes;
+  const originalUsersIndexes = Users.createIndexes;
+  const originalContactsIndexes = Contacts.createIndexes;
+  const originalAdminAuditIndexes = AdminAuditLog.createIndexes;
   const originalShippingIndexes = ShippingRates.createIndexes;
   let ordersIndexCalls = 0;
   let pendingIndexCalls = 0;
+  let supportingIndexCalls = 0;
   let shouldFail = true;
   mongoose.connection._readyState = 1;
   Orders.createIndexes = async () => {
@@ -87,9 +99,17 @@ test('deduplicates index initialization and retries it after a failure', async (
   PendingImageDeletion.createIndexes = async () => {
     pendingIndexCalls += 1;
   };
+  Products.createIndexes = async () => { supportingIndexCalls += 1; };
+  Users.createIndexes = async () => { supportingIndexCalls += 1; };
+  Contacts.createIndexes = async () => { supportingIndexCalls += 1; };
+  AdminAuditLog.createIndexes = async () => { supportingIndexCalls += 1; };
   ShippingRates.createIndexes = async () => {};
   t.after(() => {
     Orders.createIndexes = originalOrdersIndexes;
+    Products.createIndexes = originalProductsIndexes;
+    Users.createIndexes = originalUsersIndexes;
+    Contacts.createIndexes = originalContactsIndexes;
+    AdminAuditLog.createIndexes = originalAdminAuditIndexes;
     PendingImageDeletion.createIndexes = originalPendingIndexes;
     ShippingRates.createIndexes = originalShippingIndexes;
   });
@@ -101,13 +121,16 @@ test('deduplicates index initialization and retries it after a failure', async (
   );
   assert.equal(ordersIndexCalls, 1);
   assert.equal(pendingIndexCalls, 1);
+  assert.equal(supportingIndexCalls, 4);
 
   shouldFail = false;
   await Promise.all([ensureDatabaseIndexes(), ensureDatabaseIndexes()]);
   assert.equal(ordersIndexCalls, 2);
   assert.equal(pendingIndexCalls, 2);
+  assert.equal(supportingIndexCalls, 8);
   await ensureDatabaseIndexes();
   assert.equal(ordersIndexCalls, 2);
+  assert.equal(supportingIndexCalls, 8);
 });
 
 test('waits for MongoDB before dispatching an API route handler', async (t) => {
@@ -120,17 +143,32 @@ test('waits for MongoDB before dispatching an API route handler', async (t) => {
     events.push('connected');
     return mongoose;
   };
-  Products.find = async () => {
+  Products.find = () => {
     assert.equal(mongoose.connection.readyState, 1);
     events.push('route');
-    return [];
+    return {
+      sort() {
+        return this;
+      },
+      skip() {
+        return this;
+      },
+      limit() {
+        return Promise.resolve([]);
+      },
+    };
   };
   t.after(() => {
     mongoose.connect = originalConnect;
     mongoose.connection._readyState = originalState;
     Products.find = originalProductFind;
     Orders.createIndexes = originalOrdersCreateIndexes;
+    Products.createIndexes = originalProductsCreateIndexes;
+    Users.createIndexes = originalUsersCreateIndexes;
+    Contacts.createIndexes = originalContactsCreateIndexes;
+    AdminAuditLog.createIndexes = originalAdminAuditCreateIndexes;
     PendingImageDeletion.createIndexes = originalPendingCreateIndexes;
+    ShippingRates.createIndexes = originalShippingCreateIndexes;
   });
 
   const { app } = require('../connection');

@@ -1,6 +1,10 @@
-const jwt = require('jsonwebtoken');
 const Contacts = require('../models/Contact');
-const Users = require('../models/Users');
+const {
+  parsePagination,
+  applyPagination,
+  createPage,
+  escapeSearchTerm,
+} = require('../utils/pagination');
 
 /**
  * @method GET
@@ -9,15 +13,20 @@ const Users = require('../models/Users');
  */
 async function getAllMsgs(req, res) {
   try {
-    const contacts = await Contacts.find();
+    const pagination = parsePagination(req.query);
+    const contacts = await applyPagination(
+      Contacts.find(),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
-      data: contacts,
+      ...createPage(contacts, pagination),
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode === 400 ? error.message : 'Unable to retrieve contact messages right now',
     })
   }
 }
@@ -30,23 +39,24 @@ async function getAllMsgs(req, res) {
 async function getMatchedMsgs(req, res) {
   try {
     const { search } = req.params;
-    const msgs = await Contacts.find({
+    const pagination = parsePagination(req.query);
+    const escapedSearch = escapeSearchTerm(search);
+    const msgs = await applyPagination(Contacts.find({
       $or: [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
-        { subj: { $regex: search, $options: 'i' } },
-        { subj: { $regex: search, $options: 'i' } },
-        { phone: { $regex: search, $options: 'i' } },
+        { name: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
+        { subj: { $regex: escapedSearch, $options: 'i' } },
+        { phone: { $regex: escapedSearch, $options: 'i' } },
       ],
-    });
-    return res.status(500).json({
+    }), pagination, { createdAt: -1, _id: -1 });
+    return res.status(200).json({
       successful: true,
-      data: msgs,
+      ...createPage(msgs, pagination),
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode === 400 ? error.message : 'Unable to search contact messages right now',
     });
   }
 }
@@ -58,15 +68,20 @@ async function getMatchedMsgs(req, res) {
  */
 async function getNewMsgs(req, res) {
   try {
-    const msgs = await Contacts.find({ isRead: false, });
+    const pagination = parsePagination(req.query);
+    const msgs = await applyPagination(
+      Contacts.find({ isRead: false }),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
-      data: msgs,
+      ...createPage(msgs, pagination),
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode === 400 ? error.message : 'Unable to retrieve unread messages right now',
     });
   }
 }
@@ -78,27 +93,19 @@ async function getNewMsgs(req, res) {
  */
 async function addNewMsg(req, res) {
   try {
-    if (req.body.isLoggedIn) {
-      const { token } = req.cookies;
-      const userId = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-      const userData = await Users.findOne({ _id: userId.id });
-      const payload = {
-        ...req.body,
-        name: userData.name,
-        email: userData.email,
-        isAdmin: userData.isAdmin,
-        phone: userData.phone,
-        address: userData.address,
-        isLoggedIn: true,
-      };
-      const newContact = new Contacts({ ...payload, isLoggedIn: false, });
-      await newContact.save();
-      return res.status(201).json({
-        successful: true,
-        data: newContact,
+    if (req.body.isLoggedIn !== false) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'Contact submissions must use the guest contact form',
       });
     }
-    const newContact = new Contacts(req.body);
+    const newContact = new Contacts({
+      name: req.body.name,
+      email: req.body.email,
+      subj: req.body.subj,
+      msg: req.body.msg,
+      isLoggedIn: false,
+    });
     await newContact.save();
     return res.status(201).json({
       successful: true,
@@ -120,7 +127,13 @@ async function addNewMsg(req, res) {
 async function removeMsg(req, res) {
   try {
     const { id } = req.params;
-    await Contacts.findByIdAndDelete(id);
+    const contact = await Contacts.findByIdAndDelete(id);
+    if (!contact) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Contact message not found',
+      });
+    }
     return res.status(200).json({
       successful: true,
       msg: 'Contact deleted successfully!',
@@ -141,7 +154,16 @@ async function removeMsg(req, res) {
 async function markAsRead(req, res) {
   try {
     const { id } = req.params;
-    await Contacts.findByIdAndUpdate(id, { isRead: true, });
+    const contact = await Contacts.findByIdAndUpdate(id, { isRead: true }, {
+      new: true,
+      runValidators: true,
+    });
+    if (!contact) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Contact message not found',
+      });
+    }
     return res.status(200).json({
       successful: true,
       msg: 'Message is readed',
@@ -161,15 +183,20 @@ async function markAsRead(req, res) {
  */
 async function getReadMsgs(req, res) {
   try {
-    const msgs = await Contacts.find({ isRead: true, });
+    const pagination = parsePagination(req.query);
+    const msgs = await applyPagination(
+      Contacts.find({ isRead: true }),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
-      data: msgs,
+      ...createPage(msgs, pagination),
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode === 400 ? error.message : 'Unable to retrieve read messages right now',
     });
   }
 }

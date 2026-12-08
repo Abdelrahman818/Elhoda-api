@@ -25,6 +25,8 @@ const schema = mongoose.Schema({
   timestamps: true,
 });
 
+schema.index({ createdAt: -1, _id: -1 });
+
 const ProductsModel = mongoose.model('product', schema);
 
 module.exports = ProductsModel;

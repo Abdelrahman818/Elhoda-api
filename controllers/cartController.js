@@ -32,6 +32,7 @@ async function getUserCart(req, res) {
           quantity: parseInt(item.quantity) || 1,
           color: item.color || null,
           size: item.size || null,
+          stock: product.stock !== false,
         });
       }
     }
@@ -59,6 +60,23 @@ async function addItemToCart(req, res) {
     const userId = req.userId;
     const { productId, quantity, color, size } = req.body;
 
+    const product = await Products.findById(productId);
+    if (!product || !product.stock) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'Product is unavailable',
+      });
+    }
+    if (
+      (color && product.colors?.length && !product.colors.includes(color)) ||
+      (size && product.size?.length && !product.size.includes(size))
+    ) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'A selected product option is unavailable',
+      });
+    }
+
     let userCart = await Cart.findOne({ userId });
     if (!userCart) {
       userCart = new Cart({ userId, items: [] });
@@ -66,14 +84,21 @@ async function addItemToCart(req, res) {
 
     // Check if duplicate item exists (same product, color, and size)
     const existingItemIndex = userCart.items.findIndex(
-      item => item.productId === productId &&
-        item.color === color &&
-        item.size === size
+      item => String(item.productId) === String(productId) &&
+        (item.color || null) === (color || null) &&
+        (item.size || null) === (size || null)
     );
 
     if (existingItemIndex > -1) {
-      userCart.items[existingItemIndex].quantity =
-        parseInt(userCart.items[existingItemIndex].quantity) + parseInt(quantity);
+      const nextQuantity =
+        parseInt(userCart.items[existingItemIndex].quantity, 10) + quantity;
+      if (nextQuantity > 99) {
+        return res.status(400).json({
+          successful: false,
+          msg: 'The maximum quantity per cart item is 99',
+        });
+      }
+      userCart.items[existingItemIndex].quantity = String(nextQuantity);
     } else {
       userCart.items.push({
         productId,
@@ -117,7 +142,7 @@ async function removeItemFromCart(req, res) {
     return res.status(200).json({
       successful: true,
       msg: 'Item removed from cart',
-      data: updatedCart.items,
+      data: updatedCart?.items || [],
     });
   } catch (error) {
     return res.status(500).json({
@@ -138,8 +163,11 @@ async function updateCartItemQuantity(req, res) {
     const { itemId } = req.params;
     const { quantity } = req.body;
 
-    if (quantity < 1) {
-      return res.status(400).json({ successful: false, msg: 'Quantity must be at least 1' });
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'Quantity must be an integer between 1 and 99',
+      });
     }
 
     const updatedCart = await Cart.findOneAndUpdate(

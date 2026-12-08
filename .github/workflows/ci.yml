@@ -1,0 +1,28 @@
+name: API CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      FRONTEND_URL: https://store.example.test
+      DATABASE_CONNECTION_STRING: mongodb://unit-test.invalid/elhoda
+      TOKEN_SECRET_KEY: unit-test-secret-that-is-not-a-real-credential
+      FIREBASE_PROJECT_ID: unit-test-project
+      CRON_SECRET: unit-test-cron-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm audit --omit=dev

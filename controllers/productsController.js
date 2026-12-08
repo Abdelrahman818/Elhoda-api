@@ -1,6 +1,12 @@
 const Products = require('../models/Products');
 const { deleteUnusedImages, uploadImages } = require('../services/imageStorage');
 const { isImageReferenced, removeLegacyUpload } = require('../services/imageReferences');
+const {
+  parsePagination,
+  applyPagination,
+  createPage,
+  escapeSearchTerm,
+} = require('../utils/pagination');
 
 const MAX_PRODUCT_IMAGES = 10;
 
@@ -46,15 +52,24 @@ function sendError(res, error) {
  */
 async function getAllProducts(req, res) {
   try {
-    const products = await Products.find();
-    if (!Array.isArray(products) || products.length === 0)
-      return res.status(200).json({
-        successful: false,
-        msg: 'There is no products here'
-      });
+    const pagination = parsePagination(req.query);
+    const filter = {};
+    if (req.query.search !== undefined) {
+      const search = escapeSearchTerm(req.query.search);
+      filter.$or = [
+        { category: { $regex: search, $options: 'i' } },
+        { title: { $regex: search, $options: 'i' } },
+        { desc: { $regex: search, $options: 'i' } },
+      ];
+    }
+    const products = await applyPagination(
+      Products.find(filter),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
-      data: products,
+      ...createPage(products, pagination),
     });
   } catch (error) {
     return sendError(res, error);
@@ -347,24 +362,20 @@ async function deleteProduct(req, res) {
 async function matchWithTarget(req, res) {
   try {
     const { target } = req.params;
+    const pagination = parsePagination(req.query);
+    const search = escapeSearchTerm(target);
 
-    const matched = await Products.find({
+    const matched = await applyPagination(Products.find({
       $or: [
-        { category: { $regex: target, $options: 'i' } },
-        { title: { $regex: target, $options: 'i' } },
-        { desc: { $regex: target, $options: 'i' } },
+        { category: { $regex: search, $options: 'i' } },
+        { title: { $regex: search, $options: 'i' } },
+        { desc: { $regex: search, $options: 'i' } },
       ]
-    });
-
-    if (Array.isArray(matched) && matched.length === 0)
-      return res.status(200).json({
-        successful: false,
-        msg: 'No products matched the target',
-      });
+    }), pagination, { createdAt: -1, _id: -1 });
 
     return res.status(200).json({
       successful: true,
-      data: matched,
+      ...createPage(matched, pagination),
     });
   } catch (error) {
     return sendError(res, error);
@@ -379,19 +390,27 @@ async function matchWithTarget(req, res) {
 async function getProductsByCategory(req, res) {
   try {
     const category = decodeURI(req.params.category);
-
-    const products = await Products.find({ category });
-
-    if (!products.length) {
-      return res.status(200).json({
-        successful: false,
-        msg: 'No products found in this category',
-      });
+    const pagination = parsePagination(req.query);
+    const filter = { category };
+    if (req.query.search !== undefined) {
+      const search = escapeSearchTerm(req.query.search);
+      filter.$and = [{
+        $or: [
+          { title: { $regex: search, $options: 'i' } },
+          { desc: { $regex: search, $options: 'i' } },
+        ],
+      }];
     }
+
+    const products = await applyPagination(
+      Products.find(filter),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
 
     return res.status(200).json({
       successful: true,
-      data: products,
+      ...createPage(products, pagination),
     });
 
   } catch (error) {
@@ -406,10 +425,15 @@ async function getProductsByCategory(req, res) {
  */
 async function getFeatured(req, res) {
   try {
-    const products = await Products.find({ isFeatured: true });
+    const pagination = parsePagination(req.query);
+    const products = await applyPagination(
+      Products.find({ isFeatured: true }),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
-      data: products,
+      ...createPage(products, pagination),
     });
   } catch (error) {
     return sendError(res, error);

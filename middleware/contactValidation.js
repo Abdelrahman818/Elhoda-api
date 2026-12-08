@@ -2,43 +2,30 @@ const Joi = require('joi');
 
 function validateContactData(req, res, next) {
   try {
-    const nonUserSchema = Joi.object({
-      name: Joi.string().required(),
-      email: Joi.string().regex(new RegExp(/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/)).required(),
-      subj: Joi.string().required(),
-      msg: Joi.string().required(),
-      isLoggedIn: Joi.boolean().required(),
-    });
+    const schema = Joi.object({
+      name: Joi.string().trim().min(1).max(120).required(),
+      email: Joi.string().trim().email().max(254).required(),
+      subj: Joi.string().trim().min(1).max(200).required(),
+      msg: Joi.string().trim().min(1).max(5000).required(),
+      isLoggedIn: Joi.boolean().valid(false).required(),
+    }).unknown(false);
+    const { error, value } = schema.validate(req.body, { abortEarly: true });
 
-    const userSchema = Joi.object({
-      subj: Joi.string().required(),
-      msg: Joi.string().required(),
-      isLoggedIn: Joi.boolean().required(),
-    });
-
-    if (req.body.isLoggedIn) {
-      const { error } = userSchema.validate(req.body);
-      if (error)
-        return res.status(400).json({
-          successful: false,
-          msg: error.details[0].message,
-        });
-    } else {
-      const { error } = nonUserSchema.validate(req.body);
-      if (error)
-        return res.status(400).json({
-          successful: false,
-          msg: error.details[0].message,
-        });
+    if (error) {
+      return res.status(400).json({
+        successful: false,
+        msg: error.details[0].message,
+      });
     }
 
+    req.body = value;
   } catch (error) {
     return res.status(500).json({
       successful: false,
       msg: error.message,
     });
   }
-  next();
+  return next();
 }
 
 module.exports = validateContactData;

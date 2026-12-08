@@ -17,6 +17,8 @@ const schema = mongoose.Schema({
   timestamps: true,
 });
 
+schema.index({ isRead: 1, createdAt: -1, _id: -1 });
+
 const ContactModel = mongoose.model('contact', schema);
 
 module.exports = ContactModel;

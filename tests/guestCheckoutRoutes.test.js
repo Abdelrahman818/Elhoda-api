@@ -9,8 +9,10 @@ process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
 const mongoose = require('mongoose');
 const Products = require('../models/Products');
 const Orders = require('../models/Orders');
+const Users = require('../models/Users');
 const ShippingRates = require('../models/ShippingRates');
 const Categories = require('../models/Categories');
+const admin = require('../firebase-admin');
 const { app } = require('../connection');
 
 async function startTestServer(t) {
@@ -28,29 +30,45 @@ function readyDatabase(t) {
   t.after(() => { mongoose.connection._readyState = originalState; });
 }
 
+function pagedQuery(items) {
+  return {
+    sort(sort) {
+      assert.deepEqual(sort, { createdAt: -1, _id: -1 });
+      return this;
+    },
+    skip(skip) {
+      assert.equal(skip, 0);
+      return this;
+    },
+    limit(limit) {
+      assert.equal(limit, 26);
+      return Promise.resolve(items);
+    },
+  };
+}
+
 test('allows public catalog browsing and rejects unauthenticated order/admin reads', async (t) => {
   readyDatabase(t);
   const originalFind = Products.find;
-  const originalCount = Products.countDocuments;
   const originalCategoriesFind = Categories.find;
   const originalRatesFindOne = ShippingRates.findOne;
-  Products.find = async () => [{ _id: 'product-1', title: 'Public item', stock: true }];
-  Products.countDocuments = async () => 1;
+  Products.find = () => pagedQuery([{ _id: 'product-1', title: 'Public item', stock: true }]);
   Categories.find = async () => [];
   ShippingRates.findOne = () => ({
     lean: async () => ({ rates: [{ governorate: 'Cairo', fee: 50 }] }),
   });
   t.after(() => {
     Products.find = originalFind;
-    Products.countDocuments = originalCount;
     Categories.find = originalCategoriesFind;
     ShippingRates.findOne = originalRatesFindOne;
   });
   const baseUrl = await startTestServer(t);
 
-  const catalog = await fetch(`${baseUrl}/api/products`);
+  const catalog = await fetch(`${baseUrl}/api/products?page=1&limit=25`);
   assert.equal(catalog.status, 200);
-  assert.equal((await catalog.json()).successful, true);
+  const catalogBody = await catalog.json();
+  assert.equal(catalogBody.successful, true);
+  assert.equal(catalogBody.pagination.hasMore, false);
   const categories = await fetch(`${baseUrl}/api/categories`);
   assert.equal(categories.status, 200);
   assert.equal((await categories.json()).successful, true);
@@ -58,10 +76,24 @@ test('allows public catalog browsing and rejects unauthenticated order/admin rea
   assert.equal(shippingRates.status, 200);
   assert.deepEqual((await shippingRates.json()).data, [{ governorate: 'Cairo', fee: 50 }]);
 
+  const unauthenticatedOrder = await fetch(`${baseUrl}/api/orders`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Idempotency-Key': '6c06dabb-bf1a-430d-89c5-2851723d0570',
+    },
+    body: JSON.stringify({}),
+  });
+  assert.equal(unauthenticatedOrder.status, 401);
+
   for (const path of [
     '/api/orders',
     '/api/orders/my-orders',
+    '/api/orders/my-orders/tracking',
+    '/api/orders/guest-track/42',
     '/api/orders/track/42',
+    '/api/cart',
+    '/api/fav/user',
     '/api/dashboard',
     '/api/admin/stats',
     '/api/users',
@@ -72,13 +104,37 @@ test('allows public catalog browsing and rejects unauthenticated order/admin rea
   }
 });
 
-test('accepts guest checkout through the public order route', async (t) => {
+test('creates orders only for authenticated users and associates the account', async (t) => {
   readyDatabase(t);
   const originals = {
     findOne: Orders.findOne,
     find: Products.find,
     save: Orders.prototype.save,
     shippingFindOne: ShippingRates.findOne,
+    findUser: Users.findOne,
+    updateUser: Users.findByIdAndUpdate,
+    auth: admin.auth,
+  };
+  const userId = '507f1f77bcf86cd799439012';
+  admin.auth = () => ({
+    verifyIdToken: async (token) => {
+      assert.equal(token, 'valid-order-token');
+      return {
+        uid: 'firebase-customer-uid',
+        email: 'customer@example.test',
+        email_verified: true,
+      };
+    },
+  });
+  Users.findOne = async (filter) => (
+    filter.firebaseUid === 'firebase-customer-uid'
+      ? { _id: userId, isAdmin: false }
+      : null
+  );
+  let savedProfile;
+  Users.findByIdAndUpdate = async (id, profile, options) => {
+    savedProfile = { id, profile, options };
+    return { _id: id, ...profile };
   };
   let saved;
   Orders.findOne = async () => null;
@@ -100,6 +156,9 @@ test('accepts guest checkout through the public order route', async (t) => {
     Products.find = originals.find;
     Orders.prototype.save = originals.save;
     ShippingRates.findOne = originals.shippingFindOne;
+    Users.findOne = originals.findUser;
+    Users.findByIdAndUpdate = originals.updateUser;
+    admin.auth = originals.auth;
   });
 
   const baseUrl = await startTestServer(t);
@@ -108,6 +167,7 @@ test('accepts guest checkout through the public order route', async (t) => {
     headers: {
       'Content-Type': 'application/json',
       'Idempotency-Key': '6c06dabb-bf1a-430d-89c5-2851723d0570',
+      Authorization: 'Bearer valid-order-token',
     },
     body: JSON.stringify({
       name: 'Guest Customer',
@@ -122,9 +182,68 @@ test('accepts guest checkout through the public order route', async (t) => {
   const result = await response.json();
   assert.equal(result.successful, true);
   assert.equal(result.data.orderId, 99);
+  assert.equal(result.data.orderNumber, 'ord-0099');
   assert.equal(result.data.totalPrice, 160);
-  assert.equal(saved.user, null);
+  assert.equal(String(saved.user), userId);
   assert.equal('name' in result.data, false);
+  assert.deepEqual(savedProfile, {
+    id: userId,
+    profile: {
+      name: 'Guest Customer',
+      phone: '0123456789',
+      address: 'Full guest address',
+      governorate: 'Giza',
+    },
+    options: { new: true, runValidators: true },
+  });
+});
+
+test('guest tracking requires the checkout key and returns only order status', async (t) => {
+  readyDatabase(t);
+  const originalFindOne = Orders.findOne;
+  const trackingKey = '6c06dabb-bf1a-430d-89c5-2851723d0570';
+  const createdAt = new Date('2026-01-01T00:00:00.000Z');
+  let query;
+  Orders.findOne = async (filter) => {
+    query = filter;
+    return filter.checkoutRequestId === trackingKey && filter.user === null
+      ? {
+        orderId: 99,
+        orderStatus: 'pending',
+        createdAt,
+        name: 'Private Customer',
+        phone: '0123456789',
+        address: 'Private address',
+      }
+      : null;
+  };
+  t.after(() => { Orders.findOne = originalFindOne; });
+
+  const baseUrl = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/api/orders/guest-track/99`, {
+    headers: { 'Idempotency-Key': trackingKey },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(query, {
+    orderId: 99,
+    checkoutRequestId: trackingKey,
+    user: null,
+  });
+  const result = await response.json();
+  assert.deepEqual(result.data, {
+    orderId: 99,
+    orderNumber: 'ord-0099',
+    orderStatus: 'pending',
+    createdAt: createdAt.toISOString(),
+  });
+
+  const missingKeyResponse = await fetch(`${baseUrl}/api/orders/guest-track/99`);
+  assert.equal(missingKeyResponse.status, 401);
+
+  const wrongKeyResponse = await fetch(`${baseUrl}/api/orders/guest-track/99`, {
+    headers: { 'Idempotency-Key': '7c06dabb-bf1a-430d-89c5-2851723d0570' },
+  });
+  assert.equal(wrongKeyResponse.status, 404);
 });
 
 test('requires admin authentication for dashboard and administrative writes', async (t) => {

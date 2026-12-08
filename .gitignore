@@ -2,6 +2,7 @@ node_modules/
 
 # Environment variables and local-only configuration
 .env*
+!.env.example
 *.local
 
 # Logs and test output

@@ -25,6 +25,6 @@ route.get('/read', verifyAdmin, getReadMsgs);
 route.get('/:id', verifyAdmin, markAsRead);
 
 route.post('/', publicWriteLimiter, validateContactData, addNewMsg);
-route.delete('/', verifyAdmin, removeMsg);
+route.delete('/:id', verifyAdmin, removeMsg);
 
 module.exports = route;

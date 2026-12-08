@@ -2,9 +2,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const Orders = require('../models/Orders');
+const Users = require('../models/Users');
 const Products = require('../models/Products');
 const ShippingRates = require('../models/ShippingRates');
-const { createOrder, getOrderByOrderId } = require('../controllers/orderController');
+const {
+  createOrder,
+  getOrderByOrderId,
+  getUserOrderTrackingList,
+} = require('../controllers/orderController');
 const orderValidation = require('../middleware/orderValidation');
 
 const validBody = {
@@ -21,6 +26,16 @@ const validBody = {
   }],
 };
 const validIdempotencyKey = '02cda941-82ae-48e2-929c-083f6cab2010';
+const testUserId = '507f1f77bcf86cd799439012';
+
+function authenticatedRequest(overrides = {}) {
+  return {
+    body: validBody,
+    idempotencyKey: validIdempotencyKey,
+    userId: testUserId,
+    ...overrides,
+  };
+}
 
 function runValidation(body, key = validIdempotencyKey) {
   let statusCode;
@@ -50,6 +65,7 @@ function mockCatalog(t, { available = true } = {}) {
     find: Products.find,
     save: Orders.prototype.save,
     shippingFindOne: ShippingRates.findOne,
+    userFindByIdAndUpdate: Users.findByIdAndUpdate,
   };
   const ordersByKey = new Map();
   const orderId = 42;
@@ -57,6 +73,17 @@ function mockCatalog(t, { available = true } = {}) {
   ShippingRates.findOne = () => ({
     lean: async () => ({ rates: [{ governorate: 'Cairo', fee: 50 }] }),
   });
+  Users.findByIdAndUpdate = async (userId, profile, options) => {
+    assert.equal(userId, testUserId);
+    assert.deepEqual(profile, {
+      name: validBody.name,
+      phone: validBody.phone,
+      address: validBody.address,
+      governorate: 'Cairo',
+    });
+    assert.deepEqual(options, { new: true, runValidators: true });
+    return { _id: testUserId };
+  };
   Products.find = async () => available ? [{
     _id: validBody.products[0].product,
     title: 'Test item',
@@ -78,6 +105,7 @@ function mockCatalog(t, { available = true } = {}) {
     Products.find = originals.find;
     Orders.prototype.save = originals.save;
     ShippingRates.findOne = originals.shippingFindOne;
+    Users.findByIdAndUpdate = originals.userFindByIdAndUpdate;
   });
   return ordersByKey;
 }
@@ -96,7 +124,7 @@ function makeResponse() {
   };
 }
 
-test('validates guest checkout data and rejects client-controlled prices and status fields', () => {
+test('validates order data and rejects client-controlled prices and status fields', () => {
   assert.equal(runValidation(validBody).nextCalled, true);
   for (const field of [
     'subtotalPrice',
@@ -118,11 +146,31 @@ test('validates guest checkout data and rejects client-controlled prices and sta
   assert.equal(runValidation(validBody, 'not-a-uuid').statusCode, 400);
 });
 
-test('creates a guest COD order using current catalog prices and configured delivery fees', async (t) => {
+test('requires an authenticated user before creating an order', async (t) => {
+  const originalFindOne = Orders.findOne;
+  let lookupCount = 0;
+  Orders.findOne = async () => {
+    lookupCount += 1;
+    return null;
+  };
+  t.after(() => { Orders.findOne = originalFindOne; });
+  const res = makeResponse();
+
+  await createOrder({
+    body: validBody,
+    idempotencyKey: validIdempotencyKey,
+  }, res);
+
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.successful, false);
+  assert.equal(lookupCount, 0);
+});
+
+test('creates an authenticated COD order using current catalog prices and configured delivery fees', async (t) => {
   const ordersByKey = mockCatalog(t);
   const res = makeResponse();
 
-  await createOrder({ body: validBody, idempotencyKey: validIdempotencyKey }, res);
+  await createOrder(authenticatedRequest(), res);
 
   const savedOrder = ordersByKey.get(validIdempotencyKey);
   assert.equal(res.statusCode, 201);
@@ -134,10 +182,11 @@ test('creates a guest COD order using current catalog prices and configured deli
   assert.equal(savedOrder.paymentMethod, 'Cash on Delivery');
   assert.equal(savedOrder.paymentStatus, 'unpaid');
   assert.equal(savedOrder.orderStatus, 'pending');
-  assert.equal(savedOrder.user, null);
+  assert.equal(String(savedOrder.user), testUserId);
   assert.equal(res.body.successful, true);
   assert.deepEqual(res.body.data, {
     orderId: 42,
+    orderNumber: 'ord-0042',
     subtotalPrice: 30,
     shippingFee: 50,
     totalPrice: 80,
@@ -148,11 +197,27 @@ test('creates a guest COD order using current catalog prices and configured deli
   }
 });
 
+test('does not disclose an existing order when an idempotency key belongs to another account', async (t) => {
+  const ordersByKey = mockCatalog(t);
+
+  const firstResponse = makeResponse();
+  await createOrder(authenticatedRequest(), firstResponse);
+  const secondResponse = makeResponse();
+  await createOrder(authenticatedRequest({
+    userId: '507f1f77bcf86cd799439013',
+  }), secondResponse);
+
+  assert.equal(firstResponse.statusCode, 201);
+  assert.equal(secondResponse.statusCode, 409);
+  assert.equal(secondResponse.body.data, undefined);
+  assert.equal(ordersByKey.size, 1);
+});
+
 test('rejects an unavailable product without creating an order', async (t) => {
   const ordersByKey = mockCatalog(t, { available: false });
   const res = makeResponse();
 
-  await createOrder({ body: validBody, idempotencyKey: validIdempotencyKey }, res);
+  await createOrder(authenticatedRequest(), res);
 
   assert.equal(res.statusCode, 400);
   assert.equal(res.body.successful, false);
@@ -184,7 +249,7 @@ test('rejects products that are out of stock or have unavailable selected option
       ...product,
     }];
     const res = makeResponse();
-    await createOrder({ body: validBody, idempotencyKey: validIdempotencyKey }, res);
+    await createOrder(authenticatedRequest(), res);
     assert.equal(res.statusCode, 400);
     assert.equal(res.body.successful, false);
   }
@@ -197,20 +262,20 @@ test('does not create an order for a governorate without an admin-configured fee
   t.after(() => { ShippingRates.findOne = originalShippingFindOne; });
   const res = makeResponse();
 
-  await createOrder({ body: validBody, idempotencyKey: validIdempotencyKey }, res);
+  await createOrder(authenticatedRequest(), res);
 
   assert.equal(res.statusCode, 400);
   assert.match(res.body.msg, /not configured/);
   assert.equal(ordersByKey.size, 0);
 });
 
-test('deduplicates concurrent guest checkout retries without returning customer details', async (t) => {
+test('deduplicates concurrent authenticated checkout retries without returning customer details', async (t) => {
   const ordersByKey = mockCatalog(t);
   const responses = [];
   const requests = Array.from({ length: 2 }, () => {
     const response = makeResponse();
     responses.push(response);
-    return createOrder({ body: validBody, idempotencyKey: validIdempotencyKey }, response);
+    return createOrder(authenticatedRequest(), response);
   });
 
   await Promise.all(requests);
@@ -250,7 +315,7 @@ test('keeps customer order tracking scoped to the authenticated owner', async (t
 
   const res = makeResponse();
   await getOrderByOrderId({
-    params: { orderId: '12' },
+    params: { orderId: 'ord-0012' },
     userId: '507f1f77bcf86cd799439012',
     user: { email: 'customer@example.test', email_verified: true },
   }, res);
@@ -263,7 +328,62 @@ test('keeps customer order tracking scoped to the authenticated owner', async (t
     ],
   });
   assert.equal(res.body.data.totalPrice, 80);
+  assert.equal(res.body.data.orderNumber, 'ord-0012');
   for (const privateField of ['address', 'phone', 'email', 'name']) {
     assert.equal(privateField in res.body.data, false);
   }
+});
+
+test('returns only safe order summaries for the authenticated tracking list', async (t) => {
+  const originalFind = Orders.find;
+  t.after(() => { Orders.find = originalFind; });
+
+  const privateOrder = {
+    orderId: 12,
+    orderStatus: 'in delivery',
+    totalPrice: 80,
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    name: 'Private Customer',
+    phone: '0123456789',
+    address: 'Private address',
+  };
+  Orders.find = (query) => {
+    assert.deepEqual(query, { user: testUserId });
+    return {
+      select: (fields) => {
+        assert.equal(fields, 'orderId orderStatus totalPrice createdAt');
+        return {
+          sort: (sort) => {
+            assert.deepEqual(sort, { createdAt: -1, _id: -1 });
+            return {
+              skip: (skip) => {
+                assert.equal(skip, 0);
+                return {
+                  limit: (limit) => {
+                    assert.equal(limit, 26);
+                    return Promise.resolve([privateOrder]);
+                  },
+                };
+              },
+            };
+          },
+        };
+      },
+    };
+  };
+
+  const res = makeResponse();
+  await getUserOrderTrackingList({ userId: testUserId, query: {} }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.data, [{
+    orderId: 12,
+    orderNumber: 'ord-0012',
+    orderStatus: 'in delivery',
+    totalPrice: 80,
+    createdAt: privateOrder.createdAt,
+  }]);
+  assert.equal('address' in res.body.data[0], false);
+  assert.equal('phone' in res.body.data[0], false);
+  assert.deepEqual(res.body.pagination, { page: 1, limit: 25, hasMore: false });
 });

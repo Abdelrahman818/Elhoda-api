@@ -31,8 +31,15 @@ const publicWriteLimiter = createRateLimiter(
   'Too many requests. Please try again later.'
 );
 
+const guestOrderTrackingLimiter = createRateLimiter(
+  15 * 60 * 1000,
+  60,
+  'Too many order tracking requests. Please try again later.'
+);
+
 module.exports = {
   authLimiter,
+  guestOrderTrackingLimiter,
   publicWriteLimiter,
   uploadLimiter,
 };

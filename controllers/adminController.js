@@ -14,11 +14,16 @@ async function getDashboardStats(req, res) {
     const totalProducts = await Products.countDocuments();
 
     // Calculate total revenue from orders with paymentStatus: 'paid'
-    const paidOrders = await Orders.find({
-      paymentStatus: 'paid'
-    });
-
-    const totalRevenue = paidOrders.reduce((acc, order) => acc + (order.totalPrice || 0), 0);
+    const [revenueSummary] = await Orders.aggregate([
+      { $match: { paymentStatus: 'paid' } },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: { $sum: { $ifNull: ['$totalPrice', 0] } },
+        },
+      },
+    ]);
+    const totalRevenue = revenueSummary?.totalRevenue || 0;
 
     // Get latest 5 orders
     const latestOrders = await Orders.find()

@@ -1,6 +1,5 @@
 const Fav = require('../models/Fav');
 const Products = require('../models/Products');
-const jwt = require('jsonwebtoken');
 
 /**
  * @method GET
@@ -9,26 +8,13 @@ const jwt = require('jsonwebtoken');
  */
 async function getUserFavs(req, res) {
   try {
-    // Verify token from cookies
-    const token = req.cookies?.token;
-    if (!token)
+    if (!req.userId)
       return res.status(401).json({
         successful: false,
-        msg: 'No token provided',
+        msg: 'Unauthorized',
       });
 
-    let userId;
-    try {
-      const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-      userId = payload.id;
-    } catch (err) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'Invalid or expired token',
-      });
-    }
-
-    const favDocs = await Fav.find({ userId }).populate('productId');
+    const favDocs = await Fav.find({ userId: req.userId }).populate('productId');
 
     // If no favorites, return empty array
     if (!favDocs || favDocs.length === 0)
@@ -58,24 +44,11 @@ async function getUserFavs(req, res) {
  */
 async function addToFav(req, res) {
   try {
-    // Verify token from cookies
-    const token = req.cookies?.token;
-    if (!token)
+    if (!req.userId)
       return res.status(401).json({
         successful: false,
-        msg: 'No token provided',
+        msg: 'Unauthorized',
       });
-
-    let userId;
-    try {
-      const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-      userId = payload.id;
-    } catch (err) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'Invalid or expired token',
-      });
-    }
 
     const { productId } = req.body;
 
@@ -94,7 +67,7 @@ async function addToFav(req, res) {
       });
 
     // Check if favorite already exists
-    const existingFav = await Fav.findOne({ userId, productId });
+    const existingFav = await Fav.findOne({ userId: req.userId, productId });
     if (existingFav)
       return res.status(400).json({
         successful: false,
@@ -102,7 +75,7 @@ async function addToFav(req, res) {
       });
 
     // Create new favorite
-    const newFav = new Fav({ userId, productId });
+    const newFav = new Fav({ userId: req.userId, productId });
     await newFav.save();
 
     return res.status(201).json({
@@ -125,24 +98,11 @@ async function addToFav(req, res) {
  */
 async function removeFromFav(req, res) {
   try {
-    // Verify token from cookies
-    const token = req.cookies?.token;
-    if (!token)
+    if (!req.userId)
       return res.status(401).json({
         successful: false,
-        msg: 'No token provided',
+        msg: 'Unauthorized',
       });
-
-    let userId;
-    try {
-      const payload = jwt.verify(token, process.env.TOKEN_SECRET_KEY);
-      userId = payload.id;
-    } catch (err) {
-      return res.status(401).json({
-        successful: false,
-        msg: 'Invalid or expired token',
-      });
-    }
 
     const { productId } = req.params;
 
@@ -153,7 +113,7 @@ async function removeFromFav(req, res) {
       });
 
     // Find and delete the favorite
-    const deletedFav = await Fav.findOneAndDelete({ userId, productId });
+    const deletedFav = await Fav.findOneAndDelete({ userId: req.userId, productId });
 
     if (!deletedFav)
       return res.status(404).json({

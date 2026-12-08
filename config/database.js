@@ -43,11 +43,19 @@ function ensureDatabaseIndexes() {
   }
 
   const Orders = require('../models/Orders');
+  const Products = require('../models/Products');
+  const Users = require('../models/Users');
+  const Contacts = require('../models/Contact');
+  const AdminAuditLog = require('../models/AdminAuditLog');
   const PendingImageDeletion = require('../models/PendingImageDeletion');
   const ShippingRates = require('../models/ShippingRates');
   let pendingIndexes;
   pendingIndexes = Promise.all([
     Orders.createIndexes(),
+    Products.createIndexes(),
+    Users.createIndexes(),
+    Contacts.createIndexes(),
+    AdminAuditLog.createIndexes(),
     PendingImageDeletion.createIndexes(),
     ShippingRates.createIndexes(),
   ]).then(

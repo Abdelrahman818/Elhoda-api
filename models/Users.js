@@ -11,7 +11,10 @@ const schema = mongoose.Schema({
     unique: true,
     sparse: true,
   },
-  pwd: String,
+  pwd: {
+    type: String,
+    select: false,
+  },
   isAdmin: {
     type: Boolean,
     default: false,
@@ -24,13 +27,26 @@ const schema = mongoose.Schema({
     type: String,
     default: null,
   },
+  governorate: {
+    type: String,
+    default: null,
+  },
   isActive: {
     type: Boolean,
     default: true,
   }
 }, {
   timestamps: true,
+  toJSON: {
+    transform(_document, value) {
+      delete value.pwd;
+      return value;
+    },
+  },
 });
+
+schema.index({ createdAt: -1, _id: -1 });
+schema.index({ isAdmin: 1, isActive: 1, createdAt: -1, _id: -1 });
 
 const UsersModel = mongoose.model('user', schema);
 

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const Counter = require('./Counter');
+const { ORDER_STATUSES, PAYMENT_STATUSES } = require('../utils/orderStatus');
 
 const schema = mongoose.Schema({
   orderId: Number,
@@ -43,12 +44,12 @@ const schema = mongoose.Schema({
   paymentStatus: {
     type: String,
     default: 'unpaid',
-    enum: ['paid', 'unpaid', 'refunded'],
+    enum: PAYMENT_STATUSES,
   },
   orderStatus: {
     type: String,
     default: 'pending',
-    enum: ['pending', 'in delivery', 'completed', 'cancelled'],
+    enum: ORDER_STATUSES,
   },
   address: String,
 }, {
@@ -56,6 +57,9 @@ const schema = mongoose.Schema({
 });
 
 schema.index({ checkoutRequestId: 1 }, { unique: true, sparse: true });
+schema.index({ createdAt: -1, _id: -1 });
+schema.index({ user: 1, createdAt: -1, _id: -1 });
+schema.index({ email: 1, createdAt: -1, _id: -1 });
 
 // Pre-save hook to handle auto-incrementing orderId
 schema.pre('save', async function (next) {

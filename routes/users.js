@@ -4,6 +4,7 @@ const route = express.Router();
 const {
   getAllUsers,
   modifyUser,
+  updateUserRole,
   getMatchedUsers,
   filteredUsers,
   getUserInfo,
@@ -23,6 +24,7 @@ route.get('/userInfo', authorizingUser, getUserInfo);
 
 // Profile route must come before /:id to avoid route conflicts
 route.patch('/profile', authorizingUser, updateProfile);
+route.patch('/:id/role', verifyAdmin, updateUserRole);
 route.patch('/:id', verifyAdmin, modifyUser);
 route.delete('/:id', verifyAdmin, deleteUser);
 

@@ -3,11 +3,11 @@ const Joi = require('joi');
 function cartValidation(req, res, next) {
   try {
     const schema = Joi.object({
-      productId: Joi.string().required(),
-      quantity: Joi.number().min(1).required(),
-      color: Joi.string().optional().allow(null),
-      size: Joi.string().optional().allow(null),
-    });
+      productId: Joi.string().hex().length(24).required(),
+      quantity: Joi.number().integer().min(1).max(99).required(),
+      color: Joi.string().max(80).optional().allow(null),
+      size: Joi.string().max(80).optional().allow(null),
+    }).unknown(false);
 
     const { error } = schema.validate(req.body);
 

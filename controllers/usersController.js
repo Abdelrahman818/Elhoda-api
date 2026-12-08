@@ -1,5 +1,13 @@
 const Users = require('../models/Users');
-const jwt = require('jsonwebtoken');
+const AdminAuditLog = require('../models/AdminAuditLog');
+const Joi = require('joi');
+const mongoose = require('mongoose');
+const {
+  parsePagination,
+  applyPagination,
+  createPage,
+  escapeSearchTerm,
+} = require('../utils/pagination');
 
 /**
  * @method GET
@@ -8,15 +16,21 @@ const jwt = require('jsonwebtoken');
  */
 async function getAllUsers(req, res) {
   try {
-    const users = await Users.find().select('-pwd');
+    const pagination = parsePagination(req.query);
+    const users = await applyPagination(
+      Users.find().select('-pwd'),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
+    const result = createPage(users, pagination);
     return res.status(200).json({
       successful: true,
-      data: users,
+      ...result,
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode ? error.message : 'Unable to retrieve users right now',
     });
   }
 }
@@ -29,37 +43,37 @@ async function getAllUsers(req, res) {
 async function modifyUser(req, res) {
   try {
     const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
+    }
 
-    const user = await Users.findOneAndUpdate({
-      _id: id
-    }, req.body, {
-      new: true
+    const schema = Joi.object({
+      name: Joi.string().trim().min(1).max(120),
+      email: Joi.string().trim().email().lowercase().max(254),
+      phone: Joi.string().trim().max(40).allow(null),
+      address: Joi.string().trim().max(1000).allow(null),
+      governorate: Joi.string().trim().max(80).allow(null),
+      isActive: Joi.boolean(),
+    }).min(1).unknown(false);
+    const { error, value: updates } = schema.validate(req.body, { abortEarly: true });
+
+    if (error) {
+      return res.status(400).json({
+        successful: false,
+        msg: error.details[0].message,
+      });
+    }
+
+    const user = await Users.findByIdAndUpdate(id, updates, {
+      new: true,
+      runValidators: true,
     });
 
-    if (!user)
+    if (!user) {
       return res.status(404).json({
         successful: false,
         msg: 'User not found',
       });
-
-    // Only refresh the session token cookie if the requester updated their own account.
-    // Avoid replacing the admin's cookie when they modify other users (which could remove admin rights).
-    try {
-      const requesterToken = req.cookies?.token;
-      if (requesterToken) {
-        const requesterPayload = jwt.verify(requesterToken, process.env.TOKEN_SECRET_KEY);
-        if (requesterPayload && String(requesterPayload.id) === String(user._id)) {
-          const newToken = jwt.sign({
-            id: user._id,
-            isAdmin: user.isAdmin || false
-          }, process.env.TOKEN_SECRET_KEY,
-            { expiresIn: '1w' });
-
-          res.cookie('token', newToken, { httpOnly: true, secure: true, sameSite: 'Strict' });
-        }
-      }
-    } catch (err) {
-      // if token verification fails, do not block the update; just skip resetting cookie
     }
 
     return res.status(200).json({
@@ -70,7 +84,94 @@ async function modifyUser(req, res) {
   } catch (error) {
     return res.status(500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode === 400 ? error.message : 'Unable to update user right now',
+    });
+  }
+}
+
+async function updateUserRole(req, res) {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
+    }
+    if (String(req.userId) === String(id)) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'Another administrator must change your role',
+      });
+    }
+
+    const schema = Joi.object({
+      isAdmin: Joi.boolean().required(),
+    }).unknown(false);
+    const { error, value } = schema.validate(req.body, { abortEarly: true });
+    if (error) {
+      return res.status(400).json({
+        successful: false,
+        msg: error.details[0].message,
+      });
+    }
+
+    const currentUser = await Users.findById(id).select('isAdmin');
+    if (!currentUser) {
+      return res.status(404).json({ successful: false, msg: 'User not found' });
+    }
+
+    if (currentUser.isAdmin === value.isAdmin) {
+      return res.status(200).json({
+        successful: true,
+        msg: 'User role is unchanged',
+        data: { _id: currentUser._id, isAdmin: currentUser.isAdmin },
+      });
+    }
+
+    const user = await Users.findOneAndUpdate(
+      { _id: id, isAdmin: currentUser.isAdmin },
+      { isAdmin: value.isAdmin },
+      {
+      new: true,
+      runValidators: true,
+      }
+    );
+    if (!user) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'User role changed during this update. Reload and retry.',
+      });
+    }
+
+    try {
+      await AdminAuditLog.create({
+        actorUser: req.userId,
+        action: 'user.role.updated',
+        targetType: 'user',
+        targetId: String(user._id),
+        before: { isAdmin: currentUser.isAdmin },
+        after: { isAdmin: user.isAdmin },
+      });
+    } catch (auditError) {
+      console.error('Admin role change audit write failed', {
+        actorUserId: String(req.userId),
+        targetUserId: String(user._id),
+        error: auditError.name || 'Error',
+      });
+      return res.status(500).json({
+        successful: false,
+        msg: 'The role was changed, but its audit record could not be saved. Reload and verify the user.',
+      });
+    }
+
+    return res.status(200).json({
+      successful: true,
+      msg: 'User role updated successfully',
+      data: { _id: user._id, isAdmin: user.isAdmin },
+    });
+  } catch (error) {
+    console.error('Admin role update failed', { error: error.name || 'Error' });
+    return res.status(500).json({
+      successful: false,
+      msg: 'Unable to update user role right now',
     });
   }
 }
@@ -83,25 +184,23 @@ async function modifyUser(req, res) {
 async function getMatchedUsers(req, res) {
   try {
     const { search } = req.params;
-    const matchedUsers = await Users.find({
+    const pagination = parsePagination(req.query);
+    const escapedSearch = escapeSearchTerm(search);
+    const matchedUsers = await applyPagination(Users.find({
       $or: [
-        { name: { $regex: search, $options: 'i' } },
-        { email: { $regex: search, $options: 'i' } },
+        { name: { $regex: escapedSearch, $options: 'i' } },
+        { email: { $regex: escapedSearch, $options: 'i' } },
       ],
-    });
-    if (matchedUsers.length > 0)
-      return res.status(200).json({
-        successful: true,
-        data: matchedUsers,
-      });
+    }).select('-pwd'), pagination, { createdAt: -1, _id: -1 });
+    const result = createPage(matchedUsers, pagination);
     return res.status(200).json({
-      successful: false,
-      msg: 'No users matched',
+      successful: true,
+      ...result,
     });
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode ? error.message : 'Unable to search users right now',
     });
   }
 }
@@ -114,6 +213,13 @@ async function getMatchedUsers(req, res) {
 async function filteredUsers(req, res) {
   try {
     const { roleFilter, statusFilter } = req.query;
+    const pagination = parsePagination(req.query);
+    if (roleFilter && !['admin', 'customer'].includes(roleFilter)) {
+      return res.status(400).json({ successful: false, msg: 'Invalid role filter' });
+    }
+    if (statusFilter && !['active', 'inactive'].includes(statusFilter)) {
+      return res.status(400).json({ successful: false, msg: 'Invalid status filter' });
+    }
     let admin;
     let active;
     let filterCriteria = {};
@@ -132,20 +238,24 @@ async function filteredUsers(req, res) {
     if (active !== undefined)
       filterCriteria.isActive = active;
 
-    const filteredUsers = await Users.find(filterCriteria);
+    const filteredUsers = await applyPagination(
+      Users.find(filterCriteria).select('-pwd'),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
+    const result = createPage(filteredUsers, pagination);
 
     return res.status(200).json({
       successful: true,
-      data: filteredUsers,
+      ...result,
     });
 
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.statusCode || 500).json({
       successful: false,
-      msg: error.message,
+      msg: error.statusCode ? error.message : 'Unable to filter users right now',
     });
   }
-  // const matchedUsers = await Users.find({  });
 }
 
 /**
@@ -155,15 +265,29 @@ async function filteredUsers(req, res) {
  */
 async function updateProfile(req, res) {
   try {
-    const userId = req.user.id; // From authorizingUser middleware
-    const updates = req.body;
+    const schema = Joi.object({
+      name: Joi.string().trim().min(1).max(120),
+      phone: Joi.string().trim().max(40).allow(null),
+      address: Joi.string().trim().max(1000).allow(null),
+      governorate: Joi.string().trim().max(80).allow(null),
+    }).min(1).unknown(false);
+    const { error, value: updates } = schema.validate(req.body, { abortEarly: true });
 
-    // Prevent updating sensitive fields like password or isAdmin through this route
-    delete updates.password;
-    delete updates.isAdmin;
-    delete updates._id;
+    if (error) {
+      return res.status(400).json({
+        successful: false,
+        msg: error.details[0].message,
+      });
+    }
 
-    const user = await Users.findByIdAndUpdate(userId, updates, { new: true });
+    if (!req.userId) {
+      return res.status(401).json({ successful: false, msg: 'Unauthorized' });
+    }
+
+    const user = await Users.findByIdAndUpdate(req.userId, updates, {
+      new: true,
+      runValidators: true,
+    });
 
     if (!user) {
       return res.status(404).json({ successful: false, msg: 'User not found' });
@@ -233,6 +357,7 @@ async function deleteUser(req, res) {
 module.exports = {
   getAllUsers,
   modifyUser,
+  updateUserRole,
   getMatchedUsers,
   filteredUsers,
   updateProfile,
