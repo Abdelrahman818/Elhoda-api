@@ -10,7 +10,7 @@ Do not treat a successful build as production readiness. Complete and verify eac
 
 ### Environment and service configuration
 
-Use Node.js 22 or newer for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime.
+Use Node.js 24.x for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime. The API pins 24.x in `package.json`; the installed Firebase Admin dependency tree requires Node 24.12 or newer.
 
 Configure these variables in the **API host's protected environment settings**:
 
