@@ -7,34 +7,32 @@ const ShippingRates = require('../models/ShippingRates');
 
 const databaseUri = process.env.DATABASE_CONNECTION_STRING;
 const allowedDatabaseName = 'elhoda_local_test';
-const demoImage = (label) =>
-  `https://placehold.co/640x480?text=${encodeURIComponent(label)}`;
 
 const categories = [
   {
     name: 'Test Home & Living',
     isActive: true,
-    imgUrl: demoImage('Test Home and Living'),
+    imgUrl: '',
   },
   {
     name: 'Test Accessories',
     isActive: true,
-    imgUrl: demoImage('Test Accessories'),
+    imgUrl: '',
   },
   {
     name: 'Test Home Decor',
     isActive: true,
-    imgUrl: demoImage('Test Home Decor'),
+    imgUrl: '',
   },
   {
     name: 'Test Bags',
     isActive: true,
-    imgUrl: demoImage('Test Bags'),
+    imgUrl: '',
   },
   {
     name: 'Test Jewelry',
     isActive: true,
-    imgUrl: demoImage('Test Jewelry'),
+    imgUrl: '',
   },
 ];
 
@@ -49,7 +47,7 @@ const products = [
     isFeatured: true,
     size: ['Small', 'Medium'],
     colors: ['Sand', 'Olive'],
-    images: [demoImage('Test Ceramic Vase')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -62,7 +60,7 @@ const products = [
     isFeatured: false,
     size: ['Medium', 'Large'],
     colors: ['Natural'],
-    images: [demoImage('Test Woven Basket')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -75,7 +73,7 @@ const products = [
     isFeatured: true,
     size: ['One size'],
     colors: ['Black', 'Silver'],
-    images: [demoImage('Test Minimal Watch')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -88,7 +86,7 @@ const products = [
     isFeatured: false,
     size: ['One size'],
     colors: ['Natural', 'Blue'],
-    images: [demoImage('Test Canvas Tote')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -101,7 +99,7 @@ const products = [
     isFeatured: true,
     size: ['Standard'],
     colors: ['Ivory'],
-    images: [demoImage('Test Linen Cushion Cover')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -114,7 +112,7 @@ const products = [
     isFeatured: false,
     size: [],
     colors: [],
-    images: [demoImage('Test Oak Serving Tray')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -127,7 +125,7 @@ const products = [
     isFeatured: true,
     size: ['Small', 'Large'],
     colors: ['Brass', 'Matte Black'],
-    images: [demoImage('Test Brass Desk Lamp')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -140,7 +138,7 @@ const products = [
     isFeatured: false,
     size: ['Small', 'Medium'],
     colors: ['White', 'Terracotta'],
-    images: [demoImage('Test Ceramic Planter')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -153,7 +151,7 @@ const products = [
     isFeatured: true,
     size: ['One size'],
     colors: ['Navy'],
-    images: [demoImage('Test Everyday Backpack')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -166,7 +164,7 @@ const products = [
     isFeatured: false,
     size: ['One size'],
     colors: ['Tan', 'Black'],
-    images: [demoImage('Test Leather Card Holder')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -179,7 +177,7 @@ const products = [
     isFeatured: true,
     size: ['One size'],
     colors: ['Gold'],
-    images: [demoImage('Test Pearl Pendant')],
+    images: [],
     imagePublicIds: [],
   },
   {
@@ -192,7 +190,7 @@ const products = [
     isFeatured: false,
     size: ['One size'],
     colors: ['Green', 'Blue'],
-    images: [demoImage('Test Enamel Hoop Earrings')],
+    images: [],
     imagePublicIds: [],
   },
 ];

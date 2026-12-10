@@ -2,6 +2,7 @@ const Users = require('../models/Users');
 const Joi = require('joi');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
+const { timingSafeEqual } = require('node:crypto');
 
 const passwordHashRounds = 12;
 const dummyPasswordHash = bcrypt.hashSync('invalid-password-placeholder', passwordHashRounds);
@@ -32,6 +33,59 @@ function findUserByEmail(email) {
   return Users.findOne({
     email: { $regex: `^${escapedEmail}$`, $options: 'i' },
   });
+}
+
+function getConfiguredAdminCredentials() {
+  const email = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.INITIAL_ADMIN_PASSWORD;
+  const passwordBytes = Buffer.byteLength(password || '', 'utf8');
+  if (!email || (password || '').length < 12 || passwordBytes > 72) return null;
+
+  const { error } = loginSchema.validate({ email, password });
+  return error ? null : { email, password };
+}
+
+function matchesConfiguredAdminCredentials(value, credentials) {
+  if (!credentials || value.email !== credentials.email) return false;
+  const suppliedPassword = Buffer.from(value.password, 'utf8');
+  const configuredPassword = Buffer.from(credentials.password, 'utf8');
+  return suppliedPassword.length === configuredPassword.length &&
+    timingSafeEqual(suppliedPassword, configuredPassword);
+}
+
+async function loginWithConfiguredAdmin(credentials) {
+  let user = await findUserByEmail(credentials.email).select('+pwd +authVersion');
+  const adminFilter = { isAdmin: true };
+  if (user) adminFilter._id = { $ne: user._id };
+  if (await Users.countDocuments(adminFilter) > 0) return null;
+
+  if (user) {
+    return user.isAdmin === true && user.isActive !== false ? user : null;
+  }
+
+  if (await Users.countDocuments({ isAdmin: true }) > 0) return null;
+
+  try {
+    user = await Users.create({
+      name: process.env.INITIAL_ADMIN_NAME?.trim() || credentials.email.split('@')[0],
+      email: credentials.email,
+      pwd: await bcrypt.hash(credentials.password, passwordHashRounds),
+      isAdmin: true,
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+
+    user = await findUserByEmail(credentials.email).select('+pwd +authVersion');
+    if (user?.isAdmin !== true || user.isActive === false) return null;
+  }
+
+  const adminsBesidesConfiguredUser = await Users.countDocuments({
+    isAdmin: true,
+    _id: { $ne: user._id },
+  });
+  if (adminsBesidesConfiguredUser > 0) return null;
+
+  return user;
 }
 
 function createAccessToken(user) {
@@ -109,6 +163,25 @@ async function login(req, res) {
     const { error, value } = validateCredentials(loginSchema, req.body);
     if (error) {
       return res.status(400).json({ successful: false, msg: error });
+    }
+
+    const configuredAdmin = getConfiguredAdminCredentials();
+    if (matchesConfiguredAdminCredentials(value, configuredAdmin)) {
+      const admin = await loginWithConfiguredAdmin(configuredAdmin);
+      if (!admin) {
+        return res.status(401).json({
+          successful: false,
+          msg: 'Email or password is incorrect',
+        });
+      }
+
+      return res.status(200).json({
+        successful: true,
+        data: {
+          token: createAccessToken(admin),
+          user: safeUser(admin),
+        },
+      });
     }
 
     const user = await findUserByEmail(value.email).select('+pwd +authVersion');

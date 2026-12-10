@@ -131,6 +131,140 @@ test('authenticates with the stored password and does not reveal whether an emai
   assert.equal(missingUserResponse.body.msg, wrongPasswordResponse.body.msg);
 });
 
+test('creates the configured initial admin on login when no admin exists', async (t) => {
+  const bcrypt = require('bcrypt');
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  const originalCountDocuments = Users.countDocuments;
+  const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
+  const originalAdminName = process.env.INITIAL_ADMIN_NAME;
+  const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+    Users.countDocuments = originalCountDocuments;
+    if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
+    else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
+    if (originalAdminName === undefined) delete process.env.INITIAL_ADMIN_NAME;
+    else process.env.INITIAL_ADMIN_NAME = originalAdminName;
+    if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
+    else process.env.INITIAL_ADMIN_PASSWORD = originalAdminPassword;
+  });
+
+  process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
+  process.env.INITIAL_ADMIN_NAME = 'Platform Admin';
+  process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
+  Users.countDocuments = async () => 0;
+  let createdUser;
+  Users.findOne = () => ({ select: async () => createdUser });
+  Users.create = async (data) => {
+    createdUser = { ...data, _id: 'initial-admin-id', authVersion: 0 };
+    return createdUser;
+  };
+
+  const res = mockResponse();
+  await authController.login({
+    body: {
+      email: 'ADMIN@example.test',
+      password: 'initial-admin-password-1',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(createdUser.name, 'Platform Admin');
+  assert.equal(createdUser.email, 'admin@example.test');
+  assert.equal(createdUser.isAdmin, true);
+  assert.equal(await bcrypt.compare('initial-admin-password-1', createdUser.pwd), true);
+  assert.equal(res.body.data.user.isAdmin, true);
+  const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY);
+  assert.equal(payload.sub, 'initial-admin-id');
+
+  const subsequentLogin = mockResponse();
+  await authController.login({
+    body: {
+      email: 'admin@example.test',
+      password: 'initial-admin-password-1',
+    },
+  }, subsequentLogin);
+  assert.equal(subsequentLogin.statusCode, 200);
+  assert.equal(subsequentLogin.body.data.user.isAdmin, true);
+});
+
+test('rejects configured admin credentials when another admin exists', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  const originalCountDocuments = Users.countDocuments;
+  const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
+  const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+    Users.countDocuments = originalCountDocuments;
+    if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
+    else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
+    if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
+    else process.env.INITIAL_ADMIN_PASSWORD = originalAdminPassword;
+  });
+
+  process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
+  process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
+  Users.countDocuments = async () => 1;
+  Users.findOne = () => ({ select: async () => null });
+  Users.create = async () => assert.fail('must not create another administrator');
+
+  const res = mockResponse();
+  await authController.login({
+    body: {
+      email: 'admin@example.test',
+      password: 'initial-admin-password-1',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.msg, 'Email or password is incorrect');
+});
+
+test('does not promote a registered customer using configured admin credentials', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  const originalCountDocuments = Users.countDocuments;
+  const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
+  const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+    Users.countDocuments = originalCountDocuments;
+    if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
+    else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
+    if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
+    else process.env.INITIAL_ADMIN_PASSWORD = originalAdminPassword;
+  });
+
+  process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
+  process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
+  Users.countDocuments = async () => 0;
+  Users.findOne = () => ({
+    select: async () => ({
+      _id: 'customer-record-id',
+      email: 'admin@example.test',
+      isAdmin: false,
+      isActive: true,
+    }),
+  });
+  Users.create = async () => assert.fail('must not promote an existing customer');
+
+  const res = mockResponse();
+  await authController.login({
+    body: {
+      email: 'admin@example.test',
+      password: 'initial-admin-password-1',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.msg, 'Email or password is incorrect');
+});
+
 test('does not let public registration claim an existing account without a password', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;

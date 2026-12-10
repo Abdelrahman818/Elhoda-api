@@ -52,6 +52,7 @@ test('serves liveness and readiness separately and applies the configured CORS a
     },
   });
   assert.equal(allowedCorsResponse.headers.get('access-control-allow-origin'), 'https://store.example.test');
+  assert.equal(allowedCorsResponse.headers.get('access-control-allow-credentials'), 'true');
   const allowedHeaders = allowedCorsResponse.headers.get('access-control-allow-headers');
   assert.ok(allowedHeaders);
   assert.match(allowedHeaders, /authorization/i);
@@ -70,6 +71,7 @@ test('serves liveness and readiness separately and applies the configured CORS a
     dashboardCorsResponse.headers.get('access-control-allow-origin'),
     'https://dashboard.elhoda.com'
   );
+  assert.equal(dashboardCorsResponse.headers.get('access-control-allow-credentials'), 'true');
 
   const blockedCorsResponse = await fetch(`${baseUrl}/api/orders`, {
     method: 'OPTIONS',

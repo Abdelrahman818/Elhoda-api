@@ -28,7 +28,16 @@ Configure these variables in the **API host's protected environment settings**:
 | `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. |
 | `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
 
-The storefront and dashboard deployments need `NEXT_PUBLIC_BASE_API_URL` pointing to the public HTTPS API URL. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).
+The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).
+
+Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
+configure the dashboard's initial admin login (the username is an email
+address). When those credentials are posted to `/api/auth/login`, the API
+creates the admin database account on first successful login only if no other
+admin exists. Once another admin is registered, the configured credentials
+are rejected; sign in with that admin's own account instead. An existing
+customer account using the configured email is never promoted automatically.
+Use a unique password of at least 12 characters and keep both values private.
 
 In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
 
@@ -97,7 +106,7 @@ Order creation requires an authenticated user. The API derives product prices an
    - `CLOUDINARY_API_KEY`
    - `CLOUDINARY_API_SECRET`
 4. No unsigned upload preset or frontend Cloudinary configuration is required. The API signs and performs uploads using the official Cloudinary SDK.
-5. Keep the existing `DATABASE_CONNECTION_STRING` and `FRONTEND_URL` configured for the API. Set `NEXT_PUBLIC_BASE_API_URL` in the frontend deployment to the publicly reachable API URL.
+5. Keep the existing `DATABASE_CONNECTION_STRING` and `FRONTEND_URL` configured for the API. Set `NEXT_PUBLIC_API_URL` in the frontend deployment to the publicly reachable API origin; `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments.
 
 See [`.env.example`](./.env.example) for API variable names and placeholders only. Secrets belong in the deployment platform's protected environment settings.
 
