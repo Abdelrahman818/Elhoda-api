@@ -25,7 +25,7 @@ Configure these variables in the **API host's protected environment settings**:
 | `CLOUDINARY_API_KEY` | Yes | Cloudinary server API key. |
 | `CLOUDINARY_API_SECRET` | Yes | Cloudinary server API secret; never expose to the browser. |
 | `CRON_SECRET` | For Vercel scheduled cleanup | High-entropy bearer secret used by the image-deletion Cron endpoint; configure it only in protected API deployment settings. |
-| `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. |
+| `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. On Vercel, the API uses exactly one trusted proxy hop because Vercel overwrites `X-Forwarded-For` with the public client IP; `TRUST_PROXY` does not override this platform setting. |
 | `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
 
 The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).

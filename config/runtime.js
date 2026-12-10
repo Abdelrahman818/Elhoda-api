@@ -32,7 +32,8 @@ function getFrontendOrigins(value, nodeEnv = process.env.NODE_ENV) {
   return origins;
 }
 
-function getTrustProxy(value) {
+function getTrustProxy(value, vercel = process.env.VERCEL) {
+  if (vercel === '1') return 1;
   if (value === undefined || value === '') return false;
   if (value === 'true') return true;
   if (value === 'false') return false;
@@ -48,7 +49,7 @@ function validateRuntimeEnvironment(env = process.env) {
   if (env.NODE_ENV !== 'production') {
     return {
       frontendOrigins: getFrontendOrigins(env.FRONTEND_URL, env.NODE_ENV),
-      trustProxy: getTrustProxy(env.TRUST_PROXY),
+      trustProxy: getTrustProxy(env.TRUST_PROXY, env.VERCEL),
       port: Number(env.PORT) || 8080,
     };
   }
@@ -75,7 +76,7 @@ function validateRuntimeEnvironment(env = process.env) {
 
   return {
     frontendOrigins,
-    trustProxy: getTrustProxy(env.TRUST_PROXY),
+    trustProxy: getTrustProxy(env.TRUST_PROXY, env.VERCEL),
     port,
   };
 }

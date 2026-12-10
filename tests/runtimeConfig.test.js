@@ -49,8 +49,18 @@ test('accepts comma-separated exact origins and rejects paths', () => {
   );
 });
 
-test('parses proxy trust explicitly rather than enabling it by default', () => {
+test('uses one trusted proxy hop on Vercel and keeps trust disabled elsewhere by default', () => {
+  assert.equal(
+    validateRuntimeEnvironment({
+      ...productionEnvironment,
+      TRUST_PROXY: 'false',
+      VERCEL: '1',
+    }).trustProxy,
+    1
+  );
   assert.equal(getTrustProxy(undefined), false);
+  assert.equal(getTrustProxy(undefined, '1'), 1);
+  assert.equal(getTrustProxy('false', '1'), 1);
   assert.equal(getTrustProxy('true'), true);
   assert.equal(getTrustProxy('1'), 1);
   assert.throws(() => getTrustProxy('-1'), /TRUST_PROXY/);

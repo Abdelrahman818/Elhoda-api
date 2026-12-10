@@ -1,9 +1,10 @@
-const { rateLimit } = require('express-rate-limit');
+const { ipKeyGenerator, rateLimit } = require('express-rate-limit');
 
 function createRateLimiter(windowMs, limit, message) {
   return rateLimit({
     windowMs,
     limit,
+    keyGenerator: (req) => ipKeyGenerator(req.ip),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     message: {
