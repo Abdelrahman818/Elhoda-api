@@ -84,6 +84,23 @@ test('serves liveness and readiness separately and applies the configured CORS a
   assert.equal(blockedCorsResponse.headers.get('access-control-allow-headers'), null);
 });
 
+test('does not expose the removed Firebase authentication endpoint', async (t) => {
+  const originalState = mongoose.connection._readyState;
+  mongoose.connection._readyState = 1;
+  t.after(() => {
+    mongoose.connection._readyState = originalState;
+  });
+
+  const baseUrl = await startTestServer(t);
+  const response = await fetch(`${baseUrl}/api/auth/firebase`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: 'unused-token' }),
+  });
+
+  assert.equal(response.status, 404);
+});
+
 test('rate-limits authentication requests after the configured threshold', async (t) => {
   const originalConnect = mongoose.connect;
   const originalState = mongoose.connection._readyState;

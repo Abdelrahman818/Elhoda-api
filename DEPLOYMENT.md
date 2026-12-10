@@ -10,7 +10,7 @@ Do not treat a successful build as production readiness. Complete and verify eac
 
 ### Environment and service configuration
 
-Use Node.js 24.x for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime. The API pins 24.x in `package.json`; the installed Firebase Admin dependency tree requires Node 24.12 or newer.
+Use Node.js 24.x for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime. The API pins 24.x in `package.json`.
 
 Configure these variables in the **API host's protected environment settings**:
 
@@ -29,6 +29,8 @@ Configure these variables in the **API host's protected environment settings**:
 | `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
 
 The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).
+
+The API does not use Firebase Admin or Firebase service-account credentials. Remove any obsolete `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` values from the API host configuration; storefront Firebase client settings, if retained, belong only to the frontend.
 
 Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
