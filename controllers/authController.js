@@ -359,9 +359,14 @@ async function exchangeFirebaseToken(req, res) {
         msg: 'This email or Firebase account is already connected',
       });
     }
-    console.error('Firebase customer sign-in failed', {
+    const failureDetails = {
       error: databaseError.name || 'Error',
-    });
+      code: databaseError.code || 'UNKNOWN',
+    };
+    if (databaseError.name === 'ValidationError') {
+      failureDetails.fields = Object.keys(databaseError.errors || {});
+    }
+    console.error('Firebase customer sign-in failed', failureDetails);
     return res.status(500).json({
       successful: false,
       msg: 'Unable to sign in right now',
