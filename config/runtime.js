@@ -2,6 +2,7 @@ const REQUIRED_PRODUCTION_VARIABLES = [
   'DATABASE_CONNECTION_STRING',
   'FRONTEND_URL',
   'TOKEN_SECRET_KEY',
+  'FIREBASE_PROJECT_ID',
   'CLOUDINARY_CLOUD_NAME',
   'CLOUDINARY_API_KEY',
   'CLOUDINARY_API_SECRET',
@@ -57,6 +58,9 @@ function validateRuntimeEnvironment(env = process.env) {
   const missing = REQUIRED_PRODUCTION_VARIABLES.filter((name) => !env[name]?.trim());
   if (missing.length > 0) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
+  }
+  if (Boolean(env.FIREBASE_CLIENT_EMAIL?.trim()) !== Boolean(env.FIREBASE_PRIVATE_KEY?.trim())) {
+    throw new Error('FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY must be configured together');
   }
 
   const tokenSecret = env.TOKEN_SECRET_KEY;

@@ -1,14 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
-const jwt = require('jsonwebtoken');
 
 process.env.NODE_ENV = 'test';
 process.env.FRONTEND_URL = 'https://store.example.test,https://dashboard.elhoda.com';
 process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
 
 const mongoose = require('mongoose');
-const Users = require('../models/Users');
 const { app } = require('../connection');
 
 async function startTestServer(t) {
@@ -86,56 +84,27 @@ test('serves liveness and readiness separately and applies the configured CORS a
   assert.equal(blockedCorsResponse.headers.get('access-control-allow-headers'), null);
 });
 
-test('Firebase-named session endpoint requires an API bearer token', async (t) => {
+test('Firebase sign-in exchange validates anonymous ID-token requests', async (t) => {
   const originalState = mongoose.connection._readyState;
-  const originalFindById = Users.findById;
-  const originalTokenSecret = process.env.TOKEN_SECRET_KEY;
-  const tokenSecret = 'test-token-secret-not-for-production';
   mongoose.connection._readyState = 1;
-  process.env.TOKEN_SECRET_KEY = tokenSecret;
-  Users.findById = () => ({
-    select: async () => ({
-      _id: '507f1f77bcf86cd799439011',
-      name: 'Test customer',
-      email: 'customer@example.test',
-      isAdmin: false,
-      isActive: true,
-      authVersion: 0,
-    }),
-  });
   t.after(() => {
     mongoose.connection._readyState = originalState;
-    Users.findById = originalFindById;
-    if (originalTokenSecret === undefined) delete process.env.TOKEN_SECRET_KEY;
-    else process.env.TOKEN_SECRET_KEY = originalTokenSecret;
   });
 
   const baseUrl = await startTestServer(t);
-  const getResponse = await fetch(`${baseUrl}/api/auth/firebase`);
-  assert.equal(getResponse.status, 401);
-
-  const postResponse = await fetch(`${baseUrl}/api/auth/firebase`, {
+  const missingTokenResponse = await fetch(`${baseUrl}/api/auth/firebase`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
   });
-  assert.equal(postResponse.status, 401);
+  assert.equal(missingTokenResponse.status, 400);
 
-  const token = jwt.sign({ ver: 0 }, tokenSecret, {
-    algorithm: 'HS256',
-    subject: '507f1f77bcf86cd799439011',
-    issuer: 'elhoda-api',
-    audience: 'elhoda-client',
+  const malformedResponse = await fetch(`${baseUrl}/api/auth/firebase`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: 'token', extra: true }),
   });
-  const authenticatedResponse = await fetch(`${baseUrl}/api/auth/firebase`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  assert.equal(authenticatedResponse.status, 200);
-  assert.deepEqual((await authenticatedResponse.json()).data, {
-    _id: '507f1f77bcf86cd799439011',
-    name: 'Test customer',
-    email: 'customer@example.test',
-    isAdmin: false,
-  });
+  assert.equal(malformedResponse.status, 400);
 });
 
 test('rate-limits authentication requests after the configured threshold', async (t) => {

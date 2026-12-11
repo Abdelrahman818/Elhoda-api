@@ -12,6 +12,11 @@ const schema = mongoose.Schema({
     select: false,
     required: false,
   },
+  firebaseUid: {
+    type: String,
+    unique: true,
+    sparse: true,
+  },
   isAdmin: {
     type: Boolean,
     default: false,
@@ -42,6 +47,7 @@ const schema = mongoose.Schema({
   toJSON: {
     transform(_document, value) {
       delete value.pwd;
+      delete value.firebaseUid;
       return value;
     },
   },

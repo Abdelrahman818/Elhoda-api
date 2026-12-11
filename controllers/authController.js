@@ -3,6 +3,7 @@ const Joi = require('joi');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { timingSafeEqual } = require('node:crypto');
+const firebaseAdmin = require('../services/firebaseAdmin');
 
 const passwordHashRounds = 12;
 const dummyPasswordHash = bcrypt.hashSync('invalid-password-placeholder', passwordHashRounds);
@@ -16,6 +17,10 @@ const registerSchema = Joi.object({
 const loginSchema = Joi.object({
   email: Joi.string().trim().email({ tlds: { allow: false } }).max(254).required(),
   password: Joi.string().required(),
+}).unknown(false);
+
+const firebaseTokenSchema = Joi.object({
+  idToken: Joi.string().trim().min(1).max(16384).required(),
 }).unknown(false);
 
 function validateCredentials(schema, body) {
@@ -241,9 +246,138 @@ async function getCurrentUser(req, res) {
   });
 }
 
+async function exchangeFirebaseToken(req, res) {
+  const { error, value } = firebaseTokenSchema.validate(req.body, { abortEarly: true });
+  if (error) {
+    return res.status(400).json({ successful: false, msg: error.details[0].message });
+  }
+
+  let decodedToken;
+  try {
+    decodedToken = await firebaseAdmin.getFirebaseAdminAuth().verifyIdToken(value.idToken, true);
+  } catch (verificationError) {
+    const invalidTokenCodes = new Set([
+      'auth/argument-error',
+      'auth/id-token-expired',
+      'auth/id-token-revoked',
+      'auth/invalid-id-token',
+    ]);
+    if (invalidTokenCodes.has(verificationError.code)) {
+      return res.status(401).json({
+        successful: false,
+        msg: 'Firebase sign-in is invalid or expired',
+      });
+    }
+
+    console.error('Firebase token verification failed', {
+      error: verificationError.name || 'Error',
+      code: verificationError.code || 'unknown',
+    });
+    return res.status(503).json({
+      successful: false,
+      msg: 'Customer sign-in is temporarily unavailable',
+    });
+  }
+
+  if (!decodedToken || typeof decodedToken !== 'object' ||
+    typeof decodedToken.uid !== 'string' || !decodedToken.uid ||
+    typeof decodedToken.email !== 'string' || !decodedToken.email.trim()) {
+    return res.status(401).json({
+      successful: false,
+      msg: 'Firebase sign-in did not provide a valid email address',
+    });
+  }
+  if (decodedToken.email_verified !== true) {
+    return res.status(403).json({
+      successful: false,
+      msg: 'Verify your email address before signing in',
+    });
+  }
+
+  const email = decodedToken.email.trim().toLowerCase();
+  try {
+    const [userByFirebaseUid, userByEmail] = await Promise.all([
+      Users.findOne({ firebaseUid: decodedToken.uid }).select('+authVersion'),
+      findUserByEmail(email).select('+authVersion'),
+    ]);
+
+    if (userByFirebaseUid && userByEmail &&
+      String(userByFirebaseUid._id) !== String(userByEmail._id)) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'This email is already connected to another account',
+      });
+    }
+
+    let user = userByFirebaseUid || userByEmail;
+    if (user?.isAdmin === true) {
+      return res.status(403).json({
+        successful: false,
+        msg: 'Administrator accounts must use dashboard sign-in',
+      });
+    }
+    if (user?.isActive === false) {
+      return res.status(403).json({
+        successful: false,
+        msg: 'This account is currently unavailable',
+      });
+    }
+    if (user?.firebaseUid && user.firebaseUid !== decodedToken.uid) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'This account is connected to a different Firebase user',
+      });
+    }
+
+    if (user) {
+      user.firebaseUid = decodedToken.uid;
+      user.email = email;
+      await user.save();
+    } else {
+      const name = typeof decodedToken.name === 'string'
+        ? decodedToken.name.trim().slice(0, 120)
+        : '';
+      user = await Users.create({
+        name: name || email.split('@')[0],
+        email,
+        firebaseUid: decodedToken.uid,
+        isAdmin: false,
+      });
+    }
+
+    return res.status(200).json({
+      successful: true,
+      data: {
+        token: createAccessToken(user),
+        user: safeUser(user),
+      },
+    });
+  } catch (databaseError) {
+    if (databaseError.code === 11000) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'This email or Firebase account is already connected',
+      });
+    }
+    const failureDetails = {
+      error: databaseError.name || 'Error',
+      code: databaseError.code || 'UNKNOWN',
+    };
+    if (databaseError.name === 'ValidationError') {
+      failureDetails.fields = Object.keys(databaseError.errors || {});
+    }
+    console.error('Firebase customer sign-in failed', failureDetails);
+    return res.status(500).json({
+      successful: false,
+      msg: 'Unable to sign in right now',
+    });
+  }
+}
+
 module.exports = {
   register,
   login,
   logout,
   getCurrentUser,
+  exchangeFirebaseToken,
 };

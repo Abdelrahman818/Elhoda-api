@@ -21,6 +21,9 @@ Configure these variables in the **API host's protected environment settings**:
 | `DATABASE_CONNECTION_STRING` | Yes | Production MongoDB URI; use a least-privilege application user. |
 | `FRONTEND_URL` | Yes | Comma-separated exact HTTPS origins, without paths or trailing slashes. |
 | `TOKEN_SECRET_KEY` | Yes | Random secret of at least 32 characters; store and rotate via the host's secret manager. |
+| `FIREBASE_PROJECT_ID` | Yes | Firebase project used by storefront customer sign-in; must match the frontend project. |
+| `FIREBASE_CLIENT_EMAIL` | For service-account auth | Firebase service-account email; configure together with `FIREBASE_PRIVATE_KEY`, or use host Application Default Credentials. |
+| `FIREBASE_PRIVATE_KEY` | For service-account auth | Firebase service-account private key; keep server-only and encode newlines as `\n` if required by the host. |
 | `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary account/environment name. |
 | `CLOUDINARY_API_KEY` | Yes | Cloudinary server API key. |
 | `CLOUDINARY_API_SECRET` | Yes | Cloudinary server API secret; never expose to the browser. |
@@ -28,9 +31,9 @@ Configure these variables in the **API host's protected environment settings**:
 | `TRUST_PROXY` | If applicable | Set only to the actual trusted proxy hop count/setting required by the host; leave unset otherwise. On Vercel, the API uses exactly one trusted proxy hop because Vercel overwrites `X-Forwarded-For` with the public client IP; `TRUST_PROXY` does not override this platform setting. |
 | `GMAIL_APP_PASS` | No | Used only by a legacy, unmounted Gmail helper; do not configure unless that flow is deliberately implemented and tested. |
 
-The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The API template is [`.env.example`](./.env.example).
+The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, Firebase service-account credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The storefront also needs the public Firebase web-app values shown in its `.env.example`; these must identify the same project as `FIREBASE_PROJECT_ID`. The API template is [`.env.example`](./.env.example).
 
-The API and storefront do not use Firebase credentials. Remove any obsolete `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, and `FIREBASE_PRIVATE_KEY` values from deployment environment settings.
+Enable Firebase Email/Password and Google providers in Firebase Authentication and add every storefront origin (including production and staging) to Firebase's authorized domains. The browser signs users in with Firebase; the API verifies the Firebase ID token at `POST /api/auth/firebase` and exchanges it for an API JWT used by protected customer routes. Email/password accounts must verify their email before the API creates or links a customer account. Store Firebase Admin credentials only in the API host's protected environment settings.
 
 Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
@@ -47,7 +50,7 @@ In MongoDB Atlas, allow network access only from the API host's stable egress ad
 
 The storefront supports unauthenticated catalog browsing, but creating any new cash-on-delivery order requires a valid API-issued bearer token for an active account. `POST /api/orders` accepts only customer/contact/address/governorate/notes and product IDs, quantities, and selected options; the API associates the order with the authenticated account and rejects unauthenticated requests. It looks up current product prices and boolean stock availability, resolves the delivery estimate from MongoDB, and saves price snapshots, subtotal, delivery fee, and final COD total. It does not decrement stock because the product schema has only a boolean availability flag. The checkout request requires a UUIDv4 `Idempotency-Key`; reuse the same key for retries of one submission. Success responses contain only the order reference and calculated totals, not customer details. New orders are tracked through the authenticated owner-only `GET /api/orders/track/:orderId` route. The capability-key `GET /api/orders/guest-track/:orderId` route remains for tracking legacy guest orders; it returns only the order reference, status, and creation time. Keep that legacy key in session-scoped browser storage and send it as a header, never in the URL.
 
-Admin authorization uses the MongoDB user's `isAdmin: true` flag as its sole role source. The API verifies its own HMAC-signed JWT locally using `TOKEN_SECRET_KEY` and looks up the current user role for protected operations. Public registration always creates a customer account; only a trusted administrator may promote an account. There is no account synchronization or identity linking.
+Admin authorization uses the MongoDB user's `isAdmin: true` flag as its sole role source. The API verifies its own HMAC-signed JWT locally using `TOKEN_SECRET_KEY` and looks up the current user role for protected operations. Firebase sign-in only creates or links customer accounts; it cannot grant administrator access. The API links a verified Firebase identity to an existing account by its verified email and stores the Firebase UID privately, never in user responses.
 
 Delivery fees are estimates entered by an administrator; there is no direct DHL or Bosta quote integration. Before checkout can be submitted, configure at least one area using the admin-only `PUT /api/admin/shipping-rates` endpoint with an API bearer token for an account authorized as an admin:
 

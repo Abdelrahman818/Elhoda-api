@@ -12,6 +12,7 @@ const productionEnvironment = {
   DATABASE_CONNECTION_STRING: 'mongodb+srv://example.invalid/elhoda',
   FRONTEND_URL: 'https://store.example.com',
   TOKEN_SECRET_KEY: 'a'.repeat(64),
+  FIREBASE_PROJECT_ID: 'elhoda-test-project',
   CLOUDINARY_CLOUD_NAME: 'elhoda',
   CLOUDINARY_API_KEY: 'test-api-key',
   CLOUDINARY_API_SECRET: 'test-api-secret',
@@ -35,6 +36,13 @@ test('requires secrets and HTTPS origins in production', () => {
   assert.throws(
     () => validateRuntimeEnvironment({ ...productionEnvironment, TOKEN_SECRET_KEY: 'short' }),
     /at least 32 characters/
+  );
+  assert.throws(
+    () => validateRuntimeEnvironment({
+      ...productionEnvironment,
+      FIREBASE_CLIENT_EMAIL: 'firebase-admin@example.test',
+    }),
+    /must be configured together/
   );
 });
 
