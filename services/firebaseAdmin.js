@@ -1,6 +1,3 @@
-const { applicationDefault, cert, getApps, initializeApp } = require('firebase-admin/app');
-const { getAuth } = require('firebase-admin/auth');
-
 const appName = 'elhoda-customer-auth';
 
 function getFirebaseAdminAuth() {
@@ -16,6 +13,8 @@ function getFirebaseAdminAuth() {
     throw new Error('Firebase service-account configuration is incomplete');
   }
 
+  const { applicationDefault, cert, getApps, initializeApp } = require('firebase-admin/app');
+  const { getAuth } = require('firebase-admin/auth');
   const app = getApps().find((existingApp) => existingApp.name === appName) ||
     initializeApp({
       projectId,

@@ -240,3 +240,29 @@ test('logs a safe failure phase when the Firebase account lookup fails', async (
     code: 91,
   });
 });
+
+test('returns service unavailable for missing Firebase config without failing the API process', async (t) => {
+  const firebaseVariables = [
+    'FIREBASE_PROJECT_ID',
+    'FIREBASE_CLIENT_EMAIL',
+    'FIREBASE_PRIVATE_KEY',
+  ];
+  const originalValues = Object.fromEntries(
+    firebaseVariables.map((name) => [name, process.env[name]])
+  );
+  const originalConsoleError = console.error;
+  for (const name of firebaseVariables) delete process.env[name];
+  console.error = () => {};
+  t.after(() => {
+    for (const name of firebaseVariables) {
+      if (originalValues[name] === undefined) delete process.env[name];
+      else process.env[name] = originalValues[name];
+    }
+    console.error = originalConsoleError;
+  });
+
+  const response = mockResponse();
+  await exchangeFirebaseToken({ body: { idToken: 'verified-firebase-token' } }, response);
+
+  assert.equal(response.statusCode, 503);
+});

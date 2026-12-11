@@ -272,6 +272,7 @@ async function exchangeFirebaseToken(req, res) {
     console.error('Firebase token verification failed', {
       error: verificationError.name || 'Error',
       code: verificationError.code || 'unknown',
+      nodeVersion: process.version,
     });
     return res.status(503).json({
       successful: false,
