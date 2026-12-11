@@ -251,8 +251,9 @@ test('returns service unavailable for missing Firebase config without failing th
     firebaseVariables.map((name) => [name, process.env[name]])
   );
   const originalConsoleError = console.error;
+  let log;
   for (const name of firebaseVariables) delete process.env[name];
-  console.error = () => {};
+  console.error = (...args) => { log = args; };
   t.after(() => {
     for (const name of firebaseVariables) {
       if (originalValues[name] === undefined) delete process.env[name];
@@ -265,4 +266,15 @@ test('returns service unavailable for missing Firebase config without failing th
   await exchangeFirebaseToken({ body: { idToken: 'verified-firebase-token' } }, response);
 
   assert.equal(response.statusCode, 503);
+  assert.deepEqual(log, [
+    'Firebase Admin initialization failed',
+    {
+      error: 'Error',
+      code: 'unknown',
+      nodeVersion: process.version,
+      projectIdConfigured: false,
+      clientEmailConfigured: false,
+      privateKeyConfigured: false,
+    },
+  ]);
 });

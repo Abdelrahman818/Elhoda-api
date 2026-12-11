@@ -37,6 +37,8 @@ Enable Firebase Email/Password and Google providers in Firebase Authentication a
 
 Firebase configuration is not part of API startup validation so a missing Firebase setting cannot disable unrelated API routes. Until `FIREBASE_PROJECT_ID` and valid Firebase Admin credentials are configured, `POST /api/auth/firebase` returns `503` and customer Firebase sign-in is unavailable.
 
+For Firebase sign-in `503` responses, inspect the Vercel function logs. Admin initialization failures are logged separately with only whether the project ID, service-account email, and private key are configured; verification failures include the Firebase error code and Node version. Never expose or share the Firebase ID token or private key.
+
 Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
 address). When those credentials are posted to `/api/auth/login`, the API

@@ -252,9 +252,27 @@ async function exchangeFirebaseToken(req, res) {
     return res.status(400).json({ successful: false, msg: error.details[0].message });
   }
 
+  let firebaseAuth;
+  try {
+    firebaseAuth = firebaseAdmin.getFirebaseAdminAuth();
+  } catch (initializationError) {
+    console.error('Firebase Admin initialization failed', {
+      error: initializationError.name || 'Error',
+      code: initializationError.code || 'unknown',
+      nodeVersion: process.version,
+      projectIdConfigured: Boolean(process.env.FIREBASE_PROJECT_ID?.trim()),
+      clientEmailConfigured: Boolean(process.env.FIREBASE_CLIENT_EMAIL?.trim()),
+      privateKeyConfigured: Boolean(process.env.FIREBASE_PRIVATE_KEY?.trim()),
+    });
+    return res.status(503).json({
+      successful: false,
+      msg: 'Customer sign-in is temporarily unavailable',
+    });
+  }
+
   let decodedToken;
   try {
-    decodedToken = await firebaseAdmin.getFirebaseAdminAuth().verifyIdToken(value.idToken, true);
+    decodedToken = await firebaseAuth.verifyIdToken(value.idToken, true);
   } catch (verificationError) {
     const invalidTokenCodes = new Set([
       'auth/argument-error',
