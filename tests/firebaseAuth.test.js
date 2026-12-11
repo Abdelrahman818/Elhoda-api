@@ -1,5 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const path = require('node:path');
 const jwt = require('jsonwebtoken');
 
 const Users = require('../models/Users');
@@ -12,6 +14,19 @@ process.env.TOKEN_SECRET_KEY = 'unit-test-api-secret-that-is-not-a-real-credenti
 test.after(() => {
   if (originalTokenSecret === undefined) delete process.env.TOKEN_SECRET_KEY;
   else process.env.TOKEN_SECRET_KEY = originalTokenSecret;
+});
+
+test('Firebase Admin auth loads when CommonJS cannot require ESM modules', () => {
+  assert.doesNotThrow(() => {
+    execFileSync(process.execPath, [
+      '--no-experimental-require-module',
+      '-e',
+      "require('firebase-admin/auth')",
+    ], {
+      cwd: path.resolve(__dirname, '..'),
+      stdio: 'pipe',
+    });
+  });
 });
 
 function mockResponse() {

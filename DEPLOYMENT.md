@@ -39,6 +39,8 @@ Firebase configuration is not part of API startup validation so a missing Fireba
 
 For Firebase sign-in `503` responses, inspect the Vercel function logs. Admin initialization failures are logged separately with only whether the project ID, service-account email, and private key are configured; verification failures include the Firebase error code and Node version. Never expose or share the Firebase ID token or private key.
 
+The API applies `patches/jwks-rsa+4.1.0.patch` during `postinstall` to load the ESM-only `jose` dependency with dynamic imports. Keep the patch and `postinstall` script until `jwks-rsa` fixes its CommonJS `require('jose')` imports; without it, Firebase Admin can fail to initialize with `ERR_REQUIRE_ESM`.
+
 Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
 address). When those credentials are posted to `/api/auth/login`, the API
