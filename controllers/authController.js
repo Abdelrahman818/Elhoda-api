@@ -295,6 +295,7 @@ async function exchangeFirebaseToken(req, res) {
   }
 
   const email = decodedToken.email.trim().toLowerCase();
+  let failurePhase = 'account-lookup';
   try {
     const [userByFirebaseUid, userByEmail] = await Promise.all([
       Users.findOne({ firebaseUid: decodedToken.uid }).select('+authVersion'),
@@ -330,10 +331,12 @@ async function exchangeFirebaseToken(req, res) {
     }
 
     if (user) {
+      failurePhase = 'account-link';
       user.firebaseUid = decodedToken.uid;
       user.email = email;
       await user.save();
     } else {
+      failurePhase = 'account-create';
       const name = typeof decodedToken.name === 'string'
         ? decodedToken.name.trim().slice(0, 120)
         : '';
@@ -345,10 +348,12 @@ async function exchangeFirebaseToken(req, res) {
       });
     }
 
+    failurePhase = 'api-token-issue';
+    const token = createAccessToken(user);
     return res.status(200).json({
       successful: true,
       data: {
-        token: createAccessToken(user),
+        token,
         user: safeUser(user),
       },
     });
@@ -360,6 +365,7 @@ async function exchangeFirebaseToken(req, res) {
       });
     }
     const failureDetails = {
+      phase: failurePhase,
       error: databaseError.name || 'Error',
       code: databaseError.code || 'UNKNOWN',
     };

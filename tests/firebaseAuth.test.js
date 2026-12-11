@@ -206,3 +206,37 @@ test('rejects invalid Firebase tokens and reports verifier outages', async (t) =
   await exchangeFirebaseToken({ body: { idToken: 'token' } }, unavailableResponse);
   assert.equal(unavailableResponse.statusCode, 503);
 });
+
+test('logs a safe failure phase when the Firebase account lookup fails', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalConsoleError = console.error;
+  const databaseError = Object.assign(new Error('do not log this message'), {
+    name: 'MongoServerError',
+    code: 91,
+  });
+  let log;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    console.error = originalConsoleError;
+  });
+  mockFirebase(t, async () => ({
+    uid: 'firebase-customer-uid',
+    email: 'customer@example.test',
+    email_verified: true,
+  }));
+  Users.findOne = () => ({
+    select: () => Promise.reject(databaseError),
+  });
+  console.error = (...args) => { log = args; };
+
+  const response = mockResponse();
+  await exchangeFirebaseToken({ body: { idToken: 'verified-firebase-token' } }, response);
+
+  assert.equal(response.statusCode, 500);
+  assert.equal(log[0], 'Firebase customer sign-in failed');
+  assert.deepEqual(log[1], {
+    phase: 'account-lookup',
+    error: 'MongoServerError',
+    code: 91,
+  });
+});
