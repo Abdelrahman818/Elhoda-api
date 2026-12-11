@@ -21,7 +21,7 @@ Configure these variables in the **API host's protected environment settings**:
 | `DATABASE_CONNECTION_STRING` | Yes | Production MongoDB URI; use a least-privilege application user. |
 | `FRONTEND_URL` | Yes | Comma-separated exact HTTPS origins, without paths or trailing slashes. |
 | `TOKEN_SECRET_KEY` | Yes | Random secret of at least 32 characters; store and rotate via the host's secret manager. |
-| `FIREBASE_PROJECT_ID` | Yes | Firebase project used by storefront customer sign-in; must match the frontend project. |
+| `FIREBASE_PROJECT_ID` | For Firebase customer sign-in | Firebase project used by storefront customer sign-in; must match the frontend project. |
 | `FIREBASE_CLIENT_EMAIL` | For service-account auth | Firebase service-account email; configure together with `FIREBASE_PRIVATE_KEY`, or use host Application Default Credentials. |
 | `FIREBASE_PRIVATE_KEY` | For service-account auth | Firebase service-account private key; keep server-only and encode newlines as `\n` if required by the host. |
 | `CLOUDINARY_CLOUD_NAME` | Yes | Cloudinary account/environment name. |
@@ -34,6 +34,8 @@ Configure these variables in the **API host's protected environment settings**:
 The storefront and dashboard deployments should set `NEXT_PUBLIC_API_URL` to the public HTTPS API origin (without `/api`). `NEXT_PUBLIC_BASE_API_URL` remains supported for existing deployments. Do not put database credentials, Cloudinary credentials, Firebase service-account credentials, or `TOKEN_SECRET_KEY` in any `NEXT_PUBLIC_*` variable. The storefront also needs the public Firebase web-app values shown in its `.env.example`; these must identify the same project as `FIREBASE_PROJECT_ID`. The API template is [`.env.example`](./.env.example).
 
 Enable Firebase Email/Password and Google providers in Firebase Authentication and add every storefront origin (including production and staging) to Firebase's authorized domains. The browser signs users in with Firebase; the API verifies the Firebase ID token at `POST /api/auth/firebase` and exchanges it for an API JWT used by protected customer routes. Email/password accounts must verify their email before the API creates or links a customer account. Store Firebase Admin credentials only in the API host's protected environment settings.
+
+Firebase configuration is not part of API startup validation so a missing Firebase setting cannot disable unrelated API routes. Until `FIREBASE_PROJECT_ID` and valid Firebase Admin credentials are configured, `POST /api/auth/firebase` returns `503` and customer Firebase sign-in is unavailable.
 
 Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
