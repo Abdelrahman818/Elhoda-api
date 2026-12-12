@@ -6,6 +6,24 @@ const {
   escapeSearchTerm,
 } = require('../utils/pagination');
 
+function createSearchFilter(search) {
+  const escapedSearch = escapeSearchTerm(search);
+  return {
+    $or: [
+      { name: { $regex: escapedSearch, $options: 'i' } },
+      { email: { $regex: escapedSearch, $options: 'i' } },
+      { subj: { $regex: escapedSearch, $options: 'i' } },
+      { phone: { $regex: escapedSearch, $options: 'i' } },
+    ],
+  };
+}
+
+function createQueryError(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+}
+
 /**
  * @method GET
  * @description This method gets all contact msgs from database
@@ -14,10 +32,37 @@ const {
 async function getAllMsgs(req, res) {
   try {
     const pagination = parsePagination(req.query);
+    const status = req.query.status || 'all';
+    const sortOrder = req.query.sort || 'newest';
+
+    if (!['all', 'unread', 'read'].includes(status)) {
+      throw createQueryError('status must be all, unread, or read');
+    }
+    if (!['newest', 'oldest'].includes(sortOrder)) {
+      throw createQueryError('sort must be newest or oldest');
+    }
+
+    const filters = [];
+    if (status === 'unread') filters.push({ isRead: false });
+    if (status === 'read') filters.push({ isRead: true });
+
+    if (req.query.search !== undefined && req.query.search !== '') {
+      if (typeof req.query.search !== 'string' || req.query.search.trim()) {
+        filters.push(createSearchFilter(req.query.search));
+      }
+    }
+
+    const filter = filters.length > 1
+      ? { $and: filters }
+      : filters[0] || {};
+    const sort = sortOrder === 'oldest'
+      ? { createdAt: 1, _id: 1 }
+      : { createdAt: -1, _id: -1 };
+
     const contacts = await applyPagination(
-      Contacts.find(),
+      Contacts.find(filter),
       pagination,
-      { createdAt: -1, _id: -1 }
+      sort
     );
     return res.status(200).json({
       successful: true,
@@ -40,15 +85,11 @@ async function getMatchedMsgs(req, res) {
   try {
     const { search } = req.params;
     const pagination = parsePagination(req.query);
-    const escapedSearch = escapeSearchTerm(search);
-    const msgs = await applyPagination(Contacts.find({
-      $or: [
-        { name: { $regex: escapedSearch, $options: 'i' } },
-        { email: { $regex: escapedSearch, $options: 'i' } },
-        { subj: { $regex: escapedSearch, $options: 'i' } },
-        { phone: { $regex: escapedSearch, $options: 'i' } },
-      ],
-    }), pagination, { createdAt: -1, _id: -1 });
+    const msgs = await applyPagination(
+      Contacts.find(createSearchFilter(search)),
+      pagination,
+      { createdAt: -1, _id: -1 }
+    );
     return res.status(200).json({
       successful: true,
       ...createPage(msgs, pagination),

@@ -3,7 +3,10 @@ const assert = require('node:assert/strict');
 
 const Contacts = require('../models/Contact');
 const validateContactData = require('../middleware/contactValidation');
-const { addNewMsg } = require('../controllers/contactController');
+const {
+  addNewMsg,
+  getAllMsgs,
+} = require('../controllers/contactController');
 
 function mockResponse() {
   return {
@@ -95,4 +98,105 @@ test('contact form rejects authenticated claims and oversized fields', () => {
     assert.equal(response.body.successful, false);
     assert.equal(nextCalled, false);
   }
+});
+
+test('contact listing combines status and search filters with oldest-first sorting', async (t) => {
+  const originalFind = Contacts.find;
+  t.after(() => {
+    Contacts.find = originalFind;
+  });
+
+  const message = { _id: 'contact-1', isRead: false };
+  const queryDetails = {};
+  Contacts.find = (filter) => {
+    queryDetails.filter = filter;
+    return {
+      sort(sort) {
+        queryDetails.sort = sort;
+        return this;
+      },
+      skip(skip) {
+        queryDetails.skip = skip;
+        return this;
+      },
+      limit(limit) {
+        queryDetails.limit = limit;
+        return Promise.resolve([message]);
+      },
+    };
+  };
+
+  const response = mockResponse();
+  await getAllMsgs({
+    query: {
+      search: 'Customer.*',
+      status: 'unread',
+      sort: 'oldest',
+      page: '2',
+      limit: '2',
+    },
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(queryDetails.filter, {
+    $and: [
+      { isRead: false },
+      {
+        $or: [
+          { name: { $regex: 'Customer\\.\\*', $options: 'i' } },
+          { email: { $regex: 'Customer\\.\\*', $options: 'i' } },
+          { subj: { $regex: 'Customer\\.\\*', $options: 'i' } },
+          { phone: { $regex: 'Customer\\.\\*', $options: 'i' } },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(queryDetails.sort, { createdAt: 1, _id: 1 });
+  assert.equal(queryDetails.skip, 2);
+  assert.equal(queryDetails.limit, 3);
+  assert.deepEqual(response.body.data, [message]);
+});
+
+test('contact listing rejects unsupported filters and sort orders', async () => {
+  for (const query of [
+    { status: 'archived' },
+    { sort: 'random' },
+    { search: 'x'.repeat(101) },
+  ]) {
+    const response = mockResponse();
+    await getAllMsgs({ query }, response);
+    assert.equal(response.statusCode, 400);
+    assert.equal(response.body.successful, false);
+  }
+});
+
+test('contact listing preserves unfiltered newest-first defaults', async (t) => {
+  const originalFind = Contacts.find;
+  t.after(() => {
+    Contacts.find = originalFind;
+  });
+
+  const queryDetails = {};
+  Contacts.find = (filter) => {
+    queryDetails.filter = filter;
+    return {
+      sort(sort) {
+        queryDetails.sort = sort;
+        return this;
+      },
+      skip() {
+        return this;
+      },
+      limit() {
+        return Promise.resolve([]);
+      },
+    };
+  };
+
+  const response = mockResponse();
+  await getAllMsgs({ query: {} }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(queryDetails.filter, {});
+  assert.deepEqual(queryDetails.sort, { createdAt: -1, _id: -1 });
 });
