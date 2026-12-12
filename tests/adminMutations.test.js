@@ -5,7 +5,11 @@ const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const AdminAuditLog = require('../models/AdminAuditLog');
 const { updateOrder } = require('../controllers/orderController');
-const { modifyUser, updateUserRole } = require('../controllers/usersController');
+const {
+  createUser,
+  modifyUser,
+  updateUserRole,
+} = require('../controllers/usersController');
 
 const actorId = '507f1f77bcf86cd799439011';
 const targetId = '507f1f77bcf86cd799439012';
@@ -24,6 +28,166 @@ function makeResponse() {
     },
   };
 }
+
+test('admin account creation hashes passwords, assigns the selected role, and writes an audit record', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  const originalAuditCreate = AdminAuditLog.create;
+  let createdData;
+  const auditEntries = [];
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+    AdminAuditLog.create = originalAuditCreate;
+  });
+
+  Users.findOne = async (filter) => {
+    assert.deepEqual(filter, {
+      email: { $regex: '^new\\+admin@example\\.test$', $options: 'i' },
+    });
+    return null;
+  };
+  Users.create = async (data) => {
+    createdData = data;
+    return { _id: targetId, ...data };
+  };
+  AdminAuditLog.create = async (entry) => {
+    auditEntries.push(entry);
+    return entry;
+  };
+
+  const res = makeResponse();
+  await createUser({
+    userId: actorId,
+    body: {
+      name: '  New administrator  ',
+      email: 'New+Admin@Example.test',
+      password: 'secure-password-1',
+      isAdmin: true,
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 201);
+  assert.equal(createdData.name, 'New administrator');
+  assert.equal(createdData.email, 'new+admin@example.test');
+  assert.equal(await require('bcrypt').compare('secure-password-1', createdData.pwd), true);
+  assert.equal(createdData.isAdmin, true);
+  assert.deepEqual(res.body.data, {
+    _id: targetId,
+    name: 'New administrator',
+    email: 'new+admin@example.test',
+    isAdmin: true,
+  });
+  assert.deepEqual(auditEntries, [{
+    actorUser: actorId,
+    action: 'user.created',
+    targetType: 'user',
+    targetId,
+    before: { exists: false },
+    after: { isAdmin: true },
+  }]);
+  const auditDocument = new AdminAuditLog(auditEntries[0]);
+  assert.equal(auditDocument.validateSync(), undefined);
+});
+
+test('admin account creation rejects invalid roles, extra fields, oversized passwords, and duplicate emails', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+  });
+
+  let createCalls = 0;
+  Users.create = async () => {
+    createCalls += 1;
+    return { _id: targetId };
+  };
+  Users.findOne = async () => null;
+  const invalidRole = makeResponse();
+  await createUser({
+    body: {
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'secure-password-1',
+      isAdmin: 'admin',
+    },
+  }, invalidRole);
+  assert.equal(invalidRole.statusCode, 400);
+
+  const extraField = makeResponse();
+  await createUser({
+    body: {
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'secure-password-1',
+      isAdmin: false,
+      authVersion: 99,
+    },
+  }, extraField);
+  assert.equal(extraField.statusCode, 400);
+
+  const oversizedPassword = makeResponse();
+  await createUser({
+    body: {
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'é'.repeat(37),
+      isAdmin: false,
+    },
+  }, oversizedPassword);
+  assert.equal(oversizedPassword.statusCode, 400);
+  assert.equal(createCalls, 0);
+
+  Users.findOne = async () => ({ _id: targetId });
+  const duplicate = makeResponse();
+  await createUser({
+    body: {
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'secure-password-1',
+      isAdmin: false,
+    },
+  }, duplicate);
+  assert.equal(duplicate.statusCode, 409);
+  assert.equal(createCalls, 0);
+});
+
+test('admin account creation reports an audit failure after the account is saved', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCreate = Users.create;
+  const originalAuditCreate = AdminAuditLog.create;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.create = originalCreate;
+    AdminAuditLog.create = originalAuditCreate;
+  });
+
+  Users.findOne = async () => null;
+  Users.create = async (data) => ({ _id: targetId, ...data });
+  AdminAuditLog.create = async () => {
+    throw new Error('audit unavailable');
+  };
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  t.after(() => {
+    console.error = originalConsoleError;
+  });
+
+  const res = makeResponse();
+  await createUser({
+    userId: actorId,
+    body: {
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'secure-password-1',
+      isAdmin: false,
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 500);
+  assert.match(res.body.msg, /account was created/i);
+});
 
 test('admin profile updates reject privileged fields and enable model validators', async (t) => {
   const originalUpdate = Users.findByIdAndUpdate;

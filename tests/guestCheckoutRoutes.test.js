@@ -267,6 +267,18 @@ test('requires admin authentication for dashboard and administrative writes', as
   });
   assert.equal(updateRates.status, 401);
 
+  const createUser = await fetch(`${baseUrl}/api/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'New user',
+      email: 'new@example.test',
+      password: 'secure-password-1',
+      isAdmin: true,
+    }),
+  });
+  assert.equal(createUser.status, 401);
+
   const modifyProduct = await fetch(`${baseUrl}/api/products/product-1`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },

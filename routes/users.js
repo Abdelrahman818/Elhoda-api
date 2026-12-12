@@ -2,6 +2,7 @@ const express = require('express');
 const route = express.Router();
 
 const {
+  createUser,
   getAllUsers,
   modifyUser,
   updateUserRole,
@@ -17,6 +18,7 @@ const {
   authorizingUser
 } = require('../middleware/verifyUser');
 
+route.post('/', verifyAdmin, createUser);
 route.get('/', verifyAdmin, getAllUsers);
 route.get('/search/:search', verifyAdmin, getMatchedUsers);
 route.get('/filter', verifyAdmin, filteredUsers);

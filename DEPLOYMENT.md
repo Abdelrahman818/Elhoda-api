@@ -45,8 +45,9 @@ Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
 configure the dashboard's initial admin login (the username is an email
 address). When those credentials are posted to `/api/auth/login`, the API
 creates the admin database account on first successful login only if no other
-admin exists. Once another admin is registered, the configured credentials
-are rejected; sign in with that admin's own account instead. An existing
+admin exists. The configured credentials continue to authenticate that
+existing active admin account after additional admins are registered. They
+cannot create an admin when another admin already exists, and an existing
 customer account using the configured email is never promoted automatically.
 Use a unique password of at least 12 characters and keep both values private.
 

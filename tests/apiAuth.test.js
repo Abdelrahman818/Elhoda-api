@@ -190,7 +190,7 @@ test('creates the configured initial admin on login when no admin exists', async
   assert.equal(subsequentLogin.body.data.user.isAdmin, true);
 });
 
-test('rejects configured admin credentials when another admin exists', async (t) => {
+test('does not bootstrap configured admin credentials when another admin exists', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
   const originalCountDocuments = Users.countDocuments;
@@ -222,6 +222,47 @@ test('rejects configured admin credentials when another admin exists', async (t)
 
   assert.equal(res.statusCode, 401);
   assert.equal(res.body.msg, 'Email or password is incorrect');
+});
+
+test('allows configured credentials for the existing active initial admin after other admins are added', async (t) => {
+  const originalFindOne = Users.findOne;
+  const originalCountDocuments = Users.countDocuments;
+  const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
+  const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
+  t.after(() => {
+    Users.findOne = originalFindOne;
+    Users.countDocuments = originalCountDocuments;
+    if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
+    else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
+    if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
+    else process.env.INITIAL_ADMIN_PASSWORD = originalAdminPassword;
+  });
+
+  process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
+  process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
+  Users.countDocuments = async () => 1;
+  Users.findOne = () => ({
+    select: async () => ({
+      _id: 'initial-admin-id',
+      email: 'admin@example.test',
+      isAdmin: true,
+      isActive: true,
+      authVersion: 0,
+    }),
+  });
+
+  const res = mockResponse();
+  await authController.login({
+    body: {
+      email: 'admin@example.test',
+      password: 'initial-admin-password-1',
+    },
+  }, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.data.user.isAdmin, true);
+  const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY);
+  assert.equal(payload.sub, 'initial-admin-id');
 });
 
 test('does not promote a registered customer using configured admin credentials', async (t) => {

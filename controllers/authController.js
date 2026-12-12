@@ -60,10 +60,6 @@ function matchesConfiguredAdminCredentials(value, credentials) {
 
 async function loginWithConfiguredAdmin(credentials) {
   let user = await findUserByEmail(credentials.email).select('+pwd +authVersion');
-  const adminFilter = { isAdmin: true };
-  if (user) adminFilter._id = { $ne: user._id };
-  if (await Users.countDocuments(adminFilter) > 0) return null;
-
   if (user) {
     return user.isAdmin === true && user.isActive !== false ? user : null;
   }
