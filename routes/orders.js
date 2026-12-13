@@ -16,7 +16,7 @@ const {
 } = require('../controllers/orderController.js');
 const { getShippingRates } = require('../controllers/shippingRateController');
 
-router.get('/shipping-rates', getShippingRates);
+router.get('/shipping-rates', verifyAdmin, getShippingRates);
 // Authenticated COD checkout; prices, stock, and delivery fees are resolved by the API.
 router.post('/', publicWriteLimiter, authorizingUser, orderValidation, createOrder);
 

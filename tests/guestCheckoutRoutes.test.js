@@ -82,7 +82,7 @@ test('allows public catalog browsing and rejects unauthenticated order/admin rea
   const categories = await fetch(`${baseUrl}/api/categories`);
   assert.equal(categories.status, 200);
   assert.equal((await categories.json()).successful, true);
-  const shippingRates = await fetch(`${baseUrl}/api/orders/shipping-rates`);
+  const shippingRates = await fetch(`${baseUrl}/api/shipping-rates`);
   assert.equal(shippingRates.status, 200);
   assert.deepEqual((await shippingRates.json()).data, [{ governorate: 'Cairo', fee: 50 }]);
 
@@ -112,6 +112,59 @@ test('allows public catalog browsing and rejects unauthenticated order/admin rea
     const response = await fetch(`${baseUrl}${path}`);
     assert.equal(response.status, 401, `${path} must not be public`);
   }
+});
+
+test('checkout shipping rates are public while the dashboard rates route requires an admin token', async (t) => {
+  readyDatabase(t);
+  const originalFindById = Users.findById;
+  const originalRatesFindOne = ShippingRates.findOne;
+  let currentUser = {
+    _id: '507f1f77bcf86cd799439011',
+    isAdmin: false,
+    isSuperAdmin: false,
+    isActive: true,
+    authVersion: 0,
+  };
+  Users.findById = () => ({
+    select: async () => currentUser,
+  });
+  ShippingRates.findOne = () => ({
+    lean: async () => ({ rates: [{ governorate: 'Cairo', fee: 50 }] }),
+  });
+  t.after(() => {
+    Users.findById = originalFindById;
+    ShippingRates.findOne = originalRatesFindOne;
+  });
+
+  const baseUrl = await startTestServer(t);
+  const publicRates = await fetch(`${baseUrl}/api/shipping-rates`);
+  assert.equal(publicRates.status, 200);
+  assert.deepEqual((await publicRates.json()).data, [{ governorate: 'Cairo', fee: 50 }]);
+
+  const unauthorizedAdminRates = await fetch(`${baseUrl}/api/orders/shipping-rates`);
+  assert.equal(unauthorizedAdminRates.status, 401);
+
+  const tokenFor = (userId) => jwt.sign(
+    { ver: 0 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: userId,
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  const clientRates = await fetch(`${baseUrl}/api/orders/shipping-rates`, {
+    headers: { Authorization: `Bearer ${tokenFor(currentUser._id)}` },
+  });
+  assert.equal(clientRates.status, 403);
+
+  currentUser = { ...currentUser, isAdmin: true };
+  const adminRates = await fetch(`${baseUrl}/api/orders/shipping-rates`, {
+    headers: { Authorization: `Bearer ${tokenFor(currentUser._id)}` },
+  });
+  assert.equal(adminRates.status, 200);
+  assert.deepEqual((await adminRates.json()).data, [{ governorate: 'Cairo', fee: 50 }]);
 });
 
 test('creates orders only for authenticated users and associates the account', async (t) => {

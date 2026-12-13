@@ -58,6 +58,7 @@ app.use('/api/cron', require('./routes/cron'));
 app.use('/api', ensureDatabaseConnection);
 app.use('/api/auth', require('./middleware/rateLimits').authLimiter);
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/shipping-rates', require('./routes/shippingRates'));
 app.use('/api/products', require('./routes/products'));
 app.use('/api/cart', require('./routes/cart'));
 app.use('/api/contact', require('./routes/contact'));
