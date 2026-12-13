@@ -57,6 +57,8 @@ function mockResponse() {
 }
 
 test('admin account creation is separate and user role transitions have no route', () => {
+  assert.equal(adminRouter.stack[0].name, 'verifyAdmin');
+
   const routes = usersRouter.stack.map((layer) => layer.route).filter(Boolean);
   assert.equal(
     routes.some((route) => route.path === '/:id' && route.methods.delete),

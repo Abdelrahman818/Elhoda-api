@@ -6,8 +6,9 @@ const { createAdminAccount } = require('../controllers/adminAccountController');
 const shippingRateValidation = require('../middleware/shippingRateValidation');
 const { updateShippingRates } = require('../controllers/shippingRateController');
 
+router.use(verifyAdmin);
 router.post('/admins', verifySuperAdmin, createAdminAccount);
-router.get('/stats', verifyAdmin, getDashboardStats);
-router.put('/shipping-rates', verifyAdmin, shippingRateValidation, updateShippingRates);
+router.get('/stats', getDashboardStats);
+router.put('/shipping-rates', shippingRateValidation, updateShippingRates);
 
 module.exports = router;

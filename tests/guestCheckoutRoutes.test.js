@@ -273,6 +273,9 @@ test('requires admin authentication for dashboard and administrative writes', as
   const dashboard = await fetch(`${baseUrl}/api/dashboard`);
   assert.equal(dashboard.status, 401);
 
+  const adminStats = await fetch(`${baseUrl}/api/admin/stats`);
+  assert.equal(adminStats.status, 401);
+
   const updateRates = await fetch(`${baseUrl}/api/admin/shipping-rates`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },

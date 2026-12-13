@@ -107,7 +107,7 @@ async function verifyAdmin(req, res, next) {
 
 async function verifySuperAdmin(req, res, next) {
   try {
-    const user = await getAuthenticatedUser(req);
+    const user = req.user || await getAuthenticatedUser(req);
     if (user.isAdmin !== true || user.isSuperAdmin !== true) {
       return res.status(403).json({
         successful: false,

@@ -91,6 +91,10 @@ Delivery fees are estimates entered by an administrator; there is no direct DHL 
 
 Existing admin routes are:
 
+Every route mounted under `/api/admin` is guarded by a bearer token validated
+against the active user's current database role. Superadministrator-only
+operations perform an additional role check.
+
 - `GET /api/admin/stats`
 - `PUT /api/admin/shipping-rates`
 - `GET /api/dashboard`
@@ -106,7 +110,7 @@ Order status transitions allow `pending → processing → shipped → in delive
 
 Customer profile, cart/favorites, user-order-list, order creation, and account-based order-tracking routes require authentication. The legacy guest tracking route requires the original checkout UUIDv4 key and returns no customer or product details. No customer details, product writes, category writes, order lists, or order status management are public.
 
-The API allows only exact HTTPS origins listed in `FRONTEND_URL`. For the production storefront, either `https://elhodah.shop` or `https://www.elhodah.shop` in that list enables both exact first-party origins; the apex domain redirects visitors to `www`. Add the exact dashboard origin to the comma-separated allowlist when deployed. Do not use a wildcard, suffix matching, or `*`; unlisted origins must remain blocked. Authentication uses explicit bearer headers, not cookies. [`.env.example`](./.env.example) contains placeholders only.
+The API allows only exact HTTPS origins listed in `FRONTEND_URL`. For the production storefront, either `https://elhodah.shop` or `https://www.elhodah.shop` in that list enables both exact first-party origins; the apex domain redirects visitors to `www`. Include the dashboard origin `https://dashboard.elhodah.shop` in the comma-separated allowlist. Do not use a wildcard, suffix matching, or `*`; unlisted origins must remain blocked. Authentication uses explicit bearer headers, not cookies. [`.env.example`](./.env.example) contains placeholders only.
 
 The order endpoint uses the existing in-memory write limiter (20 requests per IP per hour), in addition to requiring authentication. This protects a single process but is not shared across serverless instances or restarts; configure a shared rate-limit store at the host before production if the deployment uses multiple instances.
 

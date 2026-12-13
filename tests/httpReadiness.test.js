@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 
 process.env.NODE_ENV = 'test';
-process.env.FRONTEND_URL = 'https://store.example.test,https://dashboard.elhoda.com';
+process.env.FRONTEND_URL = 'https://store.example.test,https://dashboard.elhodah.shop';
 process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
 
 const mongoose = require('mongoose');
@@ -62,14 +62,14 @@ test('serves liveness and readiness separately and applies the configured CORS a
   const dashboardCorsResponse = await fetch(`${baseUrl}/api/orders`, {
     method: 'OPTIONS',
     headers: {
-      Origin: 'https://dashboard.elhoda.com',
+      Origin: 'https://dashboard.elhodah.shop',
       'Access-Control-Request-Method': 'GET',
       'Access-Control-Request-Headers': 'authorization,content-type',
     },
   });
   assert.equal(
     dashboardCorsResponse.headers.get('access-control-allow-origin'),
-    'https://dashboard.elhoda.com'
+    'https://dashboard.elhodah.shop'
   );
   assert.equal(dashboardCorsResponse.headers.get('access-control-allow-credentials'), 'true');
 
