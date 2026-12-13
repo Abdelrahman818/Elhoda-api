@@ -8,6 +8,7 @@ process.env.DATABASE_CONNECTION_STRING = 'mongodb://unit-test.invalid/elhoda';
 
 const mongoose = require('mongoose');
 const Products = require('../models/Products');
+const Categories = require('../models/Categories');
 const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const Contacts = require('../models/Contact');
@@ -17,6 +18,7 @@ const ShippingRates = require('../models/ShippingRates');
 const originalConnect = mongoose.connect;
 const originalState = mongoose.connection._readyState;
 const originalProductFind = Products.find;
+const originalCategoryFind = Categories.find;
 const originalProductsCreateIndexes = Products.createIndexes;
 const originalOrdersCreateIndexes = Orders.createIndexes;
 const originalUsersCreateIndexes = Users.createIndexes;
@@ -158,10 +160,17 @@ test('waits for MongoDB before dispatching an API route handler', async (t) => {
       },
     };
   };
+  Categories.find = () => ({
+    distinct: async () => [],
+    then(resolve, reject) {
+      return Promise.resolve([]).then(resolve, reject);
+    },
+  });
   t.after(() => {
     mongoose.connect = originalConnect;
     mongoose.connection._readyState = originalState;
     Products.find = originalProductFind;
+    Categories.find = originalCategoryFind;
     Orders.createIndexes = originalOrdersCreateIndexes;
     Products.createIndexes = originalProductsCreateIndexes;
     Users.createIndexes = originalUsersCreateIndexes;
@@ -195,6 +204,7 @@ test('returns service unavailable and skips the route when MongoDB cannot connec
     mongoose.connect = originalConnect;
     mongoose.connection._readyState = originalState;
     Products.find = originalProductFind;
+    Categories.find = originalCategoryFind;
   });
 
   const { app } = require('../connection');

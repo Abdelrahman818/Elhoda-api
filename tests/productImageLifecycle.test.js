@@ -141,6 +141,38 @@ test('creates products with Cloudinary URLs while preserving the image response 
   assert.deepEqual(savedProduct.imagePublicIds, ['elhoda/products/product']);
 });
 
+test('admin product updates accept only explicit enabled and stock flags', async (t) => {
+  const product = {
+    _id: 'product-status',
+    images: [],
+    imagePublicIds: [],
+    stock: true,
+    isActive: true,
+    async save() { return this; },
+  };
+  restoreMethod(t, Products, 'findById', async () => product);
+  stubCleanupQueue(t);
+
+  const response = responseRecorder();
+  await updateProduct({
+    params: { id: 'product-status' },
+    body: { isActive: 'false', stock: 'false' },
+    files: [],
+  }, response);
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.data.isActive, false);
+  assert.equal(response.body.data.stock, false);
+
+  const invalidResponse = responseRecorder();
+  await updateProduct({
+    params: { id: 'product-status' },
+    body: { stock: 'sold-out' },
+    files: [],
+  }, invalidResponse);
+  assert.equal(invalidResponse.statusCode, 400);
+});
+
 test('replaces an image only after a successful upload and deletes the previous asset', async (t) => {
   const product = {
     _id: 'product-1',

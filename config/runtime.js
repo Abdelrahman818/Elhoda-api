@@ -1,3 +1,5 @@
+const Joi = require('joi');
+
 const REQUIRED_PRODUCTION_VARIABLES = [
   'DATABASE_CONNECTION_STRING',
   'FRONTEND_URL',
@@ -5,7 +7,14 @@ const REQUIRED_PRODUCTION_VARIABLES = [
   'CLOUDINARY_CLOUD_NAME',
   'CLOUDINARY_API_KEY',
   'CLOUDINARY_API_SECRET',
+  'INITIAL_ADMIN_EMAIL',
+  'INITIAL_ADMIN_PASSWORD',
 ];
+
+const PRODUCTION_ORIGIN_ALIASES = new Map([
+  ['https://elhodah.shop', 'https://www.elhodah.shop'],
+  ['https://www.elhodah.shop', 'https://elhodah.shop'],
+]);
 
 function getFrontendOrigins(value, nodeEnv = process.env.NODE_ENV) {
   const origins = String(value || '')
@@ -29,7 +38,14 @@ function getFrontendOrigins(value, nodeEnv = process.env.NODE_ENV) {
     }
   }
 
-  return origins;
+  if (nodeEnv === 'production') {
+    for (const origin of [...origins]) {
+      const alias = PRODUCTION_ORIGIN_ALIASES.get(origin);
+      if (alias) origins.push(alias);
+    }
+  }
+
+  return [...new Set(origins)];
 }
 
 function getTrustProxy(value, vercel = process.env.VERCEL) {
@@ -57,6 +73,18 @@ function validateRuntimeEnvironment(env = process.env) {
   const missing = REQUIRED_PRODUCTION_VARIABLES.filter((name) => !env[name]?.trim());
   if (missing.length > 0) {
     throw new Error(`Missing required production environment variables: ${missing.join(', ')}`);
+  }
+  const { error: initialAdminEmailError } = Joi.string()
+    .trim()
+    .email({ tlds: { allow: false } })
+    .max(254)
+    .validate(env.INITIAL_ADMIN_EMAIL);
+  if (initialAdminEmailError) {
+    throw new Error('INITIAL_ADMIN_EMAIL must be a valid email address');
+  }
+  if (env.INITIAL_ADMIN_PASSWORD.length < 12 ||
+    Buffer.byteLength(env.INITIAL_ADMIN_PASSWORD, 'utf8') > 72) {
+    throw new Error('INITIAL_ADMIN_PASSWORD must be between 12 and 72 bytes');
   }
   const tokenSecret = env.TOKEN_SECRET_KEY;
   if (tokenSecret.length < 32) {

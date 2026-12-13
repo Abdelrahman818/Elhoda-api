@@ -14,14 +14,18 @@ const {
   getFeatured,
 } = require('../controllers/productsController.js');
 
-const { verifyAdmin } = require('../middleware/verifyUser');
+const {
+  verifyAdmin,
+  optionallyAuthorizingUser,
+} = require('../middleware/verifyUser');
 const productValidation = require('../middleware/productValidation');
 const { uploadLimiter } = require('../middleware/rateLimits');
 
 // Users
-route.get('/', getAllProducts);
+route.get('/', optionallyAuthorizingUser, getAllProducts);
 route.get('/featured', getFeatured);
 route.get('/search/:target', matchWithTarget);
+route.get('/admin/all', verifyAdmin, getAllProducts);
 route.get('/:category', getProductsByCategory);
 route.get('/item/:id', getProductById);
 

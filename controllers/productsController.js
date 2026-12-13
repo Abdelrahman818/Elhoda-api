@@ -1,4 +1,5 @@
 const Products = require('../models/Products');
+const Categories = require('../models/Categories');
 const { deleteUnusedImages, uploadImages } = require('../services/imageStorage');
 const { isImageReferenced, removeLegacyUpload } = require('../services/imageReferences');
 const {
@@ -45,6 +46,18 @@ function sendError(res, error) {
   });
 }
 
+async function getActiveCategoryNames() {
+  return Categories.find({ isActive: { $ne: false } }).distinct('name');
+}
+
+function parseBoolean(value, fieldName) {
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  const error = new Error(`${fieldName} must be a boolean`);
+  error.statusCode = 400;
+  throw error;
+}
+
 /**
  * @method GET
  * @description Get all products
@@ -53,7 +66,12 @@ function sendError(res, error) {
 async function getAllProducts(req, res) {
   try {
     const pagination = parsePagination(req.query);
-    const filter = {};
+    const filter = req.isAdmin === true
+      ? {}
+      : {
+        isActive: { $ne: false },
+        category: { $in: await getActiveCategoryNames() },
+      };
     if (req.query.search !== undefined) {
       const search = escapeSearchTerm(req.query.search);
       filter.$or = [
@@ -93,6 +111,21 @@ async function getProductById(req, res) {
       });
     }
 
+    if (!product || product.isActive === false) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Item not found',
+      });
+    }
+
+    const activeCategories = await getActiveCategoryNames();
+    if (!activeCategories.includes(product.category)) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Item not found',
+      });
+    }
+
     return res.status(200).json({
       successful: true,
       data: product,
@@ -126,6 +159,7 @@ async function addProduct(req, res) {
       images: uploadedImages.map((image) => image.url),
       imagePublicIds: uploadedImages.map((image) => image.publicId),
       isFeatured: isFeatured === 'true' || isFeatured === true,
+      isActive: true,
     });
 
     try {
@@ -158,7 +192,7 @@ async function updateProduct(req, res) {
   let uploadedImages = [];
   try {
     const { id } = req.params;
-    const { stock, title, desc, category, price, sizes, colors, isFeatured } = req.body;
+    const { stock, isActive, title, desc, category, price, sizes, colors, isFeatured } = req.body;
     const product = await Products.findById(id);
 
     if (!product) {
@@ -196,7 +230,10 @@ async function updateProduct(req, res) {
     const previousPublicIds = getAlignedPublicIds(product);
     const updatePublicIds = [];
 
-    if (typeof stock !== 'undefined') product.stock = stock;
+    if (typeof stock !== 'undefined') product.stock = parseBoolean(stock, 'stock');
+    if (typeof isActive !== 'undefined') {
+      product.isActive = parseBoolean(isActive, 'isActive');
+    }
     if (title) product.title = title;
     if (desc) product.desc = desc;
     if (category) product.category = category;
@@ -365,7 +402,10 @@ async function matchWithTarget(req, res) {
     const pagination = parsePagination(req.query);
     const search = escapeSearchTerm(target);
 
+    const activeCategories = await getActiveCategoryNames();
     const matched = await applyPagination(Products.find({
+      isActive: { $ne: false },
+      category: { $in: activeCategories },
       $or: [
         { category: { $regex: search, $options: 'i' } },
         { title: { $regex: search, $options: 'i' } },
@@ -391,7 +431,18 @@ async function getProductsByCategory(req, res) {
   try {
     const category = decodeURI(req.params.category);
     const pagination = parsePagination(req.query);
-    const filter = { category };
+    const activeCategories = await getActiveCategoryNames();
+    const filter = {
+      category: { $in: activeCategories },
+      isActive: { $ne: false },
+    };
+    if (!activeCategories.includes(category)) {
+      return res.status(404).json({
+        successful: false,
+        msg: 'Category not found',
+      });
+    }
+    filter.category = category;
     if (req.query.search !== undefined) {
       const search = escapeSearchTerm(req.query.search);
       filter.$and = [{
@@ -427,7 +478,11 @@ async function getFeatured(req, res) {
   try {
     const pagination = parsePagination(req.query);
     const products = await applyPagination(
-      Products.find({ isFeatured: true }),
+      Products.find({
+        isFeatured: true,
+        isActive: { $ne: false },
+        category: { $in: await getActiveCategoryNames() },
+      }),
       pagination,
       { createdAt: -1, _id: -1 }
     );

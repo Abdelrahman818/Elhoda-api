@@ -9,7 +9,7 @@ const Products = require('../models/Products');
  */
 async function getDashboardStats(req, res) {
   try {
-    const totalUsers = await Users.countDocuments();
+    const totalUsers = await Users.countDocuments({ isSuperAdmin: { $ne: true } });
     const totalOrders = await Orders.countDocuments();
     const totalProducts = await Products.countDocuments();
 

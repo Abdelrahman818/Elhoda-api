@@ -10,6 +10,7 @@ const path = require('path');
 const { connectToDatabase, ensureDatabaseIndexes } = require('./config/database');
 const ensureDatabaseConnection = require('./middleware/ensureDatabaseConnection');
 const { startImageDeletionWorker, stopImageDeletionWorker } = require('./services/imageStorage');
+const { ensureConfiguredInitialSuperAdmin } = require('./services/initialSuperAdmin');
 
 const app = express();
 app.disable('x-powered-by');
@@ -119,6 +120,18 @@ async function startServer() {
     console.error('Required database indexes could not be verified during startup', {
       error: error.name || 'Error',
       code: error.code || 'UNKNOWN',
+    });
+    await mongoose.disconnect();
+    process.exitCode = 1;
+    return null;
+  }
+
+  try {
+    await ensureConfiguredInitialSuperAdmin();
+  } catch (error) {
+    console.error('Initial superadmin bootstrap failed', {
+      error: error.name || 'Error',
+      message: error.message || 'Unknown bootstrap failure',
     });
     await mongoose.disconnect();
     process.exitCode = 1;

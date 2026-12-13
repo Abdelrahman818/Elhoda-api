@@ -7,8 +7,8 @@ const AdminAuditLog = require('../models/AdminAuditLog');
 const { updateOrder } = require('../controllers/orderController');
 const {
   createUser,
-  modifyUser,
   updateUserRole,
+  updateUserStatus,
 } = require('../controllers/usersController');
 
 const actorId = '507f1f77bcf86cd799439011';
@@ -29,7 +29,7 @@ function makeResponse() {
   };
 }
 
-test('admin account creation hashes passwords, assigns the selected role, and writes an audit record', async (t) => {
+test('superadmin account creation hashes passwords, assigns the admin role, and writes an audit record', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
   const originalAuditCreate = AdminAuditLog.create;
@@ -59,11 +59,12 @@ test('admin account creation hashes passwords, assigns the selected role, and wr
   const res = makeResponse();
   await createUser({
     userId: actorId,
+    isSuperAdmin: true,
     body: {
       name: '  New administrator  ',
       email: 'New+Admin@Example.test',
       password: 'secure-password-1',
-      isAdmin: true,
+      role: 'admin',
     },
   }, res);
 
@@ -76,7 +77,9 @@ test('admin account creation hashes passwords, assigns the selected role, and wr
     _id: targetId,
     name: 'New administrator',
     email: 'new+admin@example.test',
+    role: 'admin',
     isAdmin: true,
+    isSuperAdmin: false,
   });
   assert.deepEqual(auditEntries, [{
     actorUser: actorId,
@@ -84,7 +87,7 @@ test('admin account creation hashes passwords, assigns the selected role, and wr
     targetType: 'user',
     targetId,
     before: { exists: false },
-    after: { isAdmin: true },
+    after: { role: 'admin' },
   }]);
   const auditDocument = new AdminAuditLog(auditEntries[0]);
   assert.equal(auditDocument.validateSync(), undefined);
@@ -110,7 +113,7 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      isAdmin: 'admin',
+      role: 'superadmin',
     },
   }, invalidRole);
   assert.equal(invalidRole.statusCode, 400);
@@ -121,7 +124,7 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      isAdmin: false,
+      role: 'client',
       authVersion: 99,
     },
   }, extraField);
@@ -129,11 +132,12 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
 
   const oversizedPassword = makeResponse();
   await createUser({
+    isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'é'.repeat(37),
-      isAdmin: false,
+      role: 'admin',
     },
   }, oversizedPassword);
   assert.equal(oversizedPassword.statusCode, 400);
@@ -142,14 +146,28 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
   Users.findOne = async () => ({ _id: targetId });
   const duplicate = makeResponse();
   await createUser({
+    isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      isAdmin: false,
+      role: 'admin',
     },
   }, duplicate);
   assert.equal(duplicate.statusCode, 409);
+  assert.equal(createCalls, 0);
+
+  const forbiddenAdmin = makeResponse();
+  await createUser({
+    isSuperAdmin: false,
+    body: {
+      name: 'New administrator',
+      email: 'other-admin@example.test',
+      password: 'secure-password-1',
+      role: 'admin',
+    },
+  }, forbiddenAdmin);
+  assert.equal(forbiddenAdmin.statusCode, 403);
   assert.equal(createCalls, 0);
 });
 
@@ -177,45 +195,17 @@ test('admin account creation reports an audit failure after the account is saved
   const res = makeResponse();
   await createUser({
     userId: actorId,
+    isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      isAdmin: false,
+      role: 'admin',
     },
   }, res);
 
   assert.equal(res.statusCode, 500);
   assert.match(res.body.msg, /account was created/i);
-});
-
-test('admin profile updates reject privileged fields and enable model validators', async (t) => {
-  const originalUpdate = Users.findByIdAndUpdate;
-  t.after(() => { Users.findByIdAndUpdate = originalUpdate; });
-
-  let updateCall;
-  Users.findByIdAndUpdate = async (...args) => {
-    updateCall = args;
-    return { _id: targetId, ...args[1] };
-  };
-
-  const rejected = makeResponse();
-  await modifyUser({
-    params: { id: targetId },
-    body: { isAdmin: true },
-  }, rejected);
-  assert.equal(rejected.statusCode, 400);
-  assert.equal(updateCall, undefined);
-
-  const accepted = makeResponse();
-  await modifyUser({
-    params: { id: targetId },
-    body: { name: '  Customer  ', isActive: false },
-  }, accepted);
-  assert.equal(accepted.statusCode, 200);
-  assert.equal(updateCall[0], targetId);
-  assert.deepEqual(updateCall[1], { name: 'Customer', isActive: false });
-  assert.deepEqual(updateCall[2], { new: true, runValidators: true });
 });
 
 test('role changes use a separate endpoint and create an audit record', async (t) => {
@@ -231,12 +221,16 @@ test('role changes use a separate endpoint and create an audit record', async (t
 
   Users.findById = () => ({
     select(fields) {
-      assert.equal(fields, 'isAdmin');
-      return Promise.resolve({ _id: targetId, isAdmin: false });
+      assert.equal(fields, 'isAdmin isSuperAdmin');
+      return Promise.resolve({ _id: targetId, isAdmin: false, isSuperAdmin: false });
     },
   });
   Users.findOneAndUpdate = async (...args) => {
-    assert.deepEqual(args[0], { _id: targetId, isAdmin: false });
+    assert.deepEqual(args[0], {
+      _id: targetId,
+      isSuperAdmin: { $ne: true },
+      isAdmin: { $ne: true },
+    });
     assert.deepEqual(args[1], { isAdmin: true });
     assert.deepEqual(args[2], { new: true, runValidators: true });
     return { _id: targetId, isAdmin: true };
@@ -249,8 +243,9 @@ test('role changes use a separate endpoint and create an audit record', async (t
   const res = makeResponse();
   await updateUserRole({
     userId: actorId,
+    isSuperAdmin: true,
     params: { id: targetId },
-    body: { isAdmin: true },
+    body: { role: 'admin' },
   }, res);
 
   assert.equal(res.statusCode, 200);
@@ -259,25 +254,129 @@ test('role changes use a separate endpoint and create an audit record', async (t
     action: 'user.role.updated',
     targetType: 'user',
     targetId,
-    before: { isAdmin: false },
-    after: { isAdmin: true },
+    before: { role: 'client' },
+    after: { role: 'admin' },
   }]);
 
   const selfChange = makeResponse();
   await updateUserRole({
     userId: actorId,
+    isSuperAdmin: true,
     params: { id: actorId },
-    body: { isAdmin: false },
+    body: { role: 'client' },
   }, selfChange);
   assert.equal(selfChange.statusCode, 409);
 
   const unexpectedField = makeResponse();
   await updateUserRole({
     userId: actorId,
+    isSuperAdmin: true,
     params: { id: targetId },
-    body: { isAdmin: true, authVersion: 99 },
+    body: { role: 'admin', authVersion: 99 },
   }, unexpectedField);
   assert.equal(unexpectedField.statusCode, 400);
+});
+
+test('users can only be suspended or reactivated, with role and self-protection', async (t) => {
+  const originalFindById = Users.findById;
+  const originalFindOneAndUpdate = Users.findOneAndUpdate;
+  const originalAuditCreate = AdminAuditLog.create;
+  const auditEntries = [];
+  t.after(() => {
+    Users.findById = originalFindById;
+    Users.findOneAndUpdate = originalFindOneAndUpdate;
+    AdminAuditLog.create = originalAuditCreate;
+  });
+
+  let target = {
+    _id: targetId,
+    isAdmin: false,
+    isSuperAdmin: false,
+    isActive: true,
+    authVersion: 0,
+  };
+  Users.findById = () => ({
+    select(fields) {
+      assert.equal(fields, 'isAdmin isSuperAdmin isActive');
+      return Promise.resolve(target);
+    },
+  });
+  Users.findOneAndUpdate = async (filter, update, options) => {
+    const nextIsActive = update.$set.isActive;
+    assert.deepEqual(filter, {
+      _id: targetId,
+      isSuperAdmin: { $ne: true },
+      isAdmin: { $ne: true },
+      isActive: nextIsActive ? false : { $ne: false },
+    });
+    assert.deepEqual(update, {
+      $set: { isActive: nextIsActive },
+      $inc: { authVersion: 1 },
+    });
+    assert.deepEqual(options, { new: true, runValidators: true });
+    target = {
+      ...target,
+      isActive: nextIsActive,
+      authVersion: target.authVersion + 1,
+    };
+    return target;
+  };
+  AdminAuditLog.create = async (entry) => {
+    auditEntries.push(entry);
+    return entry;
+  };
+
+  const suspended = makeResponse();
+  await updateUserStatus({
+    userId: actorId,
+    isSuperAdmin: false,
+    params: { id: targetId },
+    body: { status: 'suspended' },
+  }, suspended);
+  assert.equal(suspended.statusCode, 200);
+  assert.equal(suspended.body.data.status, 'suspended');
+  assert.equal(target.authVersion, 1);
+  assert.equal(auditEntries[0].action, 'user.status.updated');
+
+  const reactivated = makeResponse();
+  await updateUserStatus({
+    userId: actorId,
+    isSuperAdmin: false,
+    params: { id: targetId },
+    body: { status: 'active' },
+  }, reactivated);
+  assert.equal(reactivated.statusCode, 200);
+  assert.equal(reactivated.body.data.status, 'active');
+  assert.equal(target.authVersion, 2);
+
+  target = { ...target, isAdmin: true };
+  const forbiddenAdminSuspend = makeResponse();
+  await updateUserStatus({
+    userId: actorId,
+    isSuperAdmin: false,
+    params: { id: targetId },
+    body: { status: 'suspended' },
+  }, forbiddenAdminSuspend);
+  assert.equal(forbiddenAdminSuspend.statusCode, 403);
+
+  target = { ...target, isSuperAdmin: true };
+  const protectedRootSuspend = makeResponse();
+  await updateUserStatus({
+    userId: actorId,
+    isSuperAdmin: true,
+    params: { id: targetId },
+    body: { status: 'suspended' },
+  }, protectedRootSuspend);
+  assert.equal(protectedRootSuspend.statusCode, 409);
+
+  const selfSuspend = makeResponse();
+  await updateUserStatus({
+    userId: actorId,
+    isSuperAdmin: true,
+    params: { id: actorId },
+    body: { status: 'suspended' },
+  }, selfSuspend);
+  assert.equal(selfSuspend.statusCode, 409);
 });
 
 test('order changes validate status transitions, model rules, and write audit records', async (t) => {
@@ -312,7 +411,7 @@ test('order changes validate status transitions, model rules, and write audit re
   await updateOrder({
     userId: actorId,
     params: { id: targetId },
-    body: { orderStatus: 'in delivery' },
+    body: { orderStatus: 'processing' },
   }, updated);
   assert.equal(updated.statusCode, 200);
   assert.deepEqual(auditEntries[0], {
@@ -321,18 +420,41 @@ test('order changes validate status transitions, model rules, and write audit re
     targetType: 'order',
     targetId,
     before: { orderStatus: 'pending' },
-    after: { orderStatus: 'in delivery' },
+    after: { orderStatus: 'processing' },
   });
+
+  const shipped = makeResponse();
+  await updateOrder({
+    userId: actorId,
+    params: { id: targetId },
+    body: { orderStatus: 'shipped' },
+  }, shipped);
+  assert.equal(shipped.statusCode, 200);
+
+  const inDelivery = makeResponse();
+  await updateOrder({
+    userId: actorId,
+    params: { id: targetId },
+    body: { orderStatus: 'in delivery' },
+  }, inDelivery);
+  assert.equal(inDelivery.statusCode, 200);
+
+  const cancelled = makeResponse();
+  await updateOrder({
+    userId: actorId,
+    params: { id: targetId },
+    body: { orderStatus: 'cancelled' },
+  }, cancelled);
+  assert.equal(cancelled.statusCode, 200);
 
   const invalidValue = makeResponse();
   await updateOrder({
     userId: actorId,
     params: { id: targetId },
-    body: { orderStatus: 'shipped' },
+    body: { orderStatus: 'completed' },
   }, invalidValue);
   assert.equal(invalidValue.statusCode, 400);
 
-  current = { ...current, orderStatus: 'completed' };
   const invalidTransition = makeResponse();
   await updateOrder({
     userId: actorId,
@@ -340,5 +462,14 @@ test('order changes validate status transitions, model rules, and write audit re
     body: { orderStatus: 'pending' },
   }, invalidTransition);
   assert.equal(invalidTransition.statusCode, 409);
-  assert.equal(auditEntries.length, 1);
+
+  current = { ...current, orderStatus: 'completed' };
+  const legacyTransition = makeResponse();
+  await updateOrder({
+    userId: actorId,
+    params: { id: targetId },
+    body: { orderStatus: 'pending' },
+  }, legacyTransition);
+  assert.equal(legacyTransition.statusCode, 409);
+  assert.equal(auditEntries.length, 4);
 });

@@ -4,6 +4,8 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { timingSafeEqual } = require('node:crypto');
 const firebaseAdmin = require('../services/firebaseAdmin');
+const { getConfiguredInitialAdminCredentials } = require('../services/initialSuperAdmin');
+const { getUserRole } = require('../utils/userRole');
 
 const passwordHashRounds = 12;
 const dummyPasswordHash = bcrypt.hashSync('invalid-password-placeholder', passwordHashRounds);
@@ -40,16 +42,6 @@ function findUserByEmail(email) {
   });
 }
 
-function getConfiguredAdminCredentials() {
-  const email = process.env.INITIAL_ADMIN_EMAIL?.trim().toLowerCase();
-  const password = process.env.INITIAL_ADMIN_PASSWORD;
-  const passwordBytes = Buffer.byteLength(password || '', 'utf8');
-  if (!email || (password || '').length < 12 || passwordBytes > 72) return null;
-
-  const { error } = loginSchema.validate({ email, password });
-  return error ? null : { email, password };
-}
-
 function matchesConfiguredAdminCredentials(value, credentials) {
   if (!credentials || value.email !== credentials.email) return false;
   const suppliedPassword = Buffer.from(value.password, 'utf8');
@@ -61,30 +53,32 @@ function matchesConfiguredAdminCredentials(value, credentials) {
 async function loginWithConfiguredAdmin(credentials) {
   let user = await findUserByEmail(credentials.email).select('+pwd +authVersion');
   if (user) {
-    return user.isAdmin === true && user.isActive !== false ? user : null;
+    if (user.isAdmin !== true || user.isActive === false) return null;
+    if (user.isSuperAdmin !== true) {
+      user.isSuperAdmin = true;
+      await user.save();
+    }
+    return user;
   }
-
-  if (await Users.countDocuments({ isAdmin: true }) > 0) return null;
 
   try {
     user = await Users.create({
-      name: process.env.INITIAL_ADMIN_NAME?.trim() || credentials.email.split('@')[0],
+      name: credentials.name || process.env.INITIAL_ADMIN_NAME?.trim() || credentials.email.split('@')[0],
       email: credentials.email,
       pwd: await bcrypt.hash(credentials.password, passwordHashRounds),
       isAdmin: true,
+      isSuperAdmin: true,
     });
   } catch (error) {
     if (error.code !== 11000) throw error;
 
     user = await findUserByEmail(credentials.email).select('+pwd +authVersion');
     if (user?.isAdmin !== true || user.isActive === false) return null;
+    if (user.isSuperAdmin !== true) {
+      user.isSuperAdmin = true;
+      await user.save();
+    }
   }
-
-  const adminsBesidesConfiguredUser = await Users.countDocuments({
-    isAdmin: true,
-    _id: { $ne: user._id },
-  });
-  if (adminsBesidesConfiguredUser > 0) return null;
 
   return user;
 }
@@ -108,7 +102,9 @@ function safeUser(user) {
     _id: user._id,
     name: user.name,
     email: user.email,
+    role: getUserRole(user),
     isAdmin: user.isAdmin === true,
+    isSuperAdmin: user.isSuperAdmin === true,
     phone: user.phone,
     address: user.address,
     governorate: user.governorate,
@@ -166,7 +162,7 @@ async function login(req, res) {
       return res.status(400).json({ successful: false, msg: error });
     }
 
-    const configuredAdmin = getConfiguredAdminCredentials();
+    const configuredAdmin = getConfiguredInitialAdminCredentials();
     if (matchesConfiguredAdminCredentials(value, configuredAdmin)) {
       const admin = await loginWithConfiguredAdmin(configuredAdmin);
       if (!admin) {

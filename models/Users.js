@@ -21,6 +21,10 @@ const schema = mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  isSuperAdmin: {
+    type: Boolean,
+    default: false,
+  },
   phone: {
     type: String,
     default: null,

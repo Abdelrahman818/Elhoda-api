@@ -8,7 +8,7 @@ const schema = new mongoose.Schema({
   },
   action: {
     type: String,
-    enum: ['user.created', 'user.role.updated', 'order.status.updated'],
+    enum: ['user.created', 'user.role.updated', 'user.status.updated', 'order.status.updated'],
     required: true,
   },
   targetType: {

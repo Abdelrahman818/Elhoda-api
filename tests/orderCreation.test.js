@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const Products = require('../models/Products');
+const Categories = require('../models/Categories');
 const ShippingRates = require('../models/ShippingRates');
 const {
   createOrder,
@@ -63,6 +64,7 @@ function mockCatalog(t, { available = true } = {}) {
   const originals = {
     findOne: Orders.findOne,
     find: Products.find,
+    categoryFind: Categories.find,
     save: Orders.prototype.save,
     shippingFindOne: ShippingRates.findOne,
     userFindByIdAndUpdate: Users.findByIdAndUpdate,
@@ -84,15 +86,26 @@ function mockCatalog(t, { available = true } = {}) {
     assert.deepEqual(options, { new: true, runValidators: true });
     return { _id: testUserId };
   };
-  Products.find = async () => available ? [{
+  Products.find = async (filter) => {
+    assert.deepEqual(filter, {
+      _id: { $in: [validBody.products[0].product] },
+      isActive: { $ne: false },
+    });
+    return available ? [{
     _id: validBody.products[0].product,
     title: 'Test item',
+    category: 'Test category',
     price: 20,
     salePrice: 15,
     stock: true,
+    isActive: true,
     colors: ['Black'],
     size: ['M'],
-  }] : [];
+    }] : [];
+  };
+  Categories.find = () => ({
+    distinct: async () => ['Test category'],
+  });
   Orders.prototype.save = async function save() {
     this.orderId = orderId;
     if (ordersByKey.has(this.checkoutRequestId)) {
@@ -103,6 +116,7 @@ function mockCatalog(t, { available = true } = {}) {
   t.after(() => {
     Orders.findOne = originals.findOne;
     Products.find = originals.find;
+    Categories.find = originals.categoryFind;
     Orders.prototype.save = originals.save;
     ShippingRates.findOne = originals.shippingFindOne;
     Users.findByIdAndUpdate = originals.userFindByIdAndUpdate;
@@ -226,16 +240,21 @@ test('rejects an unavailable product without creating an order', async (t) => {
 
 test('rejects products that are out of stock or have unavailable selected options', async (t) => {
   const originalFind = Products.find;
+  const originalCategoryFind = Categories.find;
   const originalFindOne = Orders.findOne;
   const originalShippingFindOne = ShippingRates.findOne;
   t.after(() => {
     Products.find = originalFind;
+    Categories.find = originalCategoryFind;
     Orders.findOne = originalFindOne;
     ShippingRates.findOne = originalShippingFindOne;
   });
   Orders.findOne = async () => null;
   ShippingRates.findOne = () => ({
     lean: async () => ({ rates: [{ governorate: 'Cairo', fee: 50 }] }),
+  });
+  Categories.find = () => ({
+    distinct: async () => ['Test category'],
   });
 
   for (const product of [
@@ -245,6 +264,7 @@ test('rejects products that are out of stock or have unavailable selected option
     Products.find = async () => [{
       _id: validBody.products[0].product,
       title: 'Test item',
+      category: 'Test category',
       price: 20,
       ...product,
     }];

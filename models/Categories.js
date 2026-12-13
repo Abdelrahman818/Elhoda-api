@@ -6,7 +6,10 @@ const schema = mongoose.Schema({
     unique: true,
   },
   image: String,
-  isActive: Boolean,
+  isActive: {
+    type: Boolean,
+    default: true,
+  },
   imgUrl: String,
   imgPublicId: String,
 }, {

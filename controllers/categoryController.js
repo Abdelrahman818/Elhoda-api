@@ -27,7 +27,9 @@ async function deleteCategoryImage(publicId, imageUrl, context) {
  */
 async function getAllCategories(req, res) {
   try {
-    const categories = await Cat.find();
+    const categories = await Cat.find(
+      req.isAdmin === true ? {} : { isActive: { $ne: false } }
+    );
     const payload = await Promise.all(
       categories.map(async (cat) => {
         const productsCount = await Products.countDocuments({

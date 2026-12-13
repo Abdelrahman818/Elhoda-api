@@ -41,15 +41,23 @@ For Firebase sign-in `503` responses, inspect the Vercel function logs. Admin in
 
 The API applies `patches/jwks-rsa+4.1.0.patch` during `postinstall` to load the ESM-only `jose` dependency with dynamic imports. Keep the patch and `postinstall` script until `jwks-rsa` fixes its CommonJS `require('jose')` imports; without it, Firebase Admin can fail to initialize with `ERR_REQUIRE_ESM`.
 
-Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API `.env` to
-configure the dashboard's initial admin login (the username is an email
-address). When those credentials are posted to `/api/auth/login`, the API
-creates the admin database account on first successful login only if no other
-admin exists. The configured credentials continue to authenticate that
-existing active admin account after additional admins are registered. They
-cannot create an admin when another admin already exists, and an existing
-customer account using the configured email is never promoted automatically.
-Use a unique password of at least 12 characters and keep both values private.
+Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API environment.
+On startup, the API creates that account as the single superadministrator if
+it does not exist. An existing administrator with that email is promoted to
+superadministrator; an existing customer account with that email causes
+startup to fail rather than being elevated. The superadministrator is hidden
+from the dashboard's user list, cannot be deleted or demoted there, and is the
+only account allowed to create or promote administrators. Administrators may
+manage customer accounts but cannot create accounts or edit another user's
+personal details. Customer accounts are created through guest registration;
+managed accounts can be suspended or reactivated, but not deleted. Passwords
+must be at least 12 characters and no more than 72 UTF-8 bytes. Keep these
+credentials private; the configured email and password also remain a
+dashboard login method.
+
+Users can update their own name, phone, address, and governorate through the
+authenticated profile endpoint. The API does not expose an administrator route
+for editing another user's name, email, or profile data.
 
 In MongoDB Atlas, allow network access only from the API host's stable egress addresses where supported, provision a least-privilege database user, and enable automated backups/point-in-time recovery if available. In Cloudinary, use the production environment and review usage limits, backups/versioning, and allowed transformations.
 
@@ -57,7 +65,13 @@ In MongoDB Atlas, allow network access only from the API host's stable egress ad
 
 The storefront supports unauthenticated catalog browsing, but creating any new cash-on-delivery order requires a valid API-issued bearer token for an active account. `POST /api/orders` accepts only customer/contact/address/governorate/notes and product IDs, quantities, and selected options; the API associates the order with the authenticated account and rejects unauthenticated requests. It looks up current product prices and boolean stock availability, resolves the delivery estimate from MongoDB, and saves price snapshots, subtotal, delivery fee, and final COD total. It does not decrement stock because the product schema has only a boolean availability flag. The checkout request requires a UUIDv4 `Idempotency-Key`; reuse the same key for retries of one submission. Success responses contain only the order reference and calculated totals, not customer details. New orders are tracked through the authenticated owner-only `GET /api/orders/track/:orderId` route. The capability-key `GET /api/orders/guest-track/:orderId` route remains for tracking legacy guest orders; it returns only the order reference, status, and creation time. Keep that legacy key in session-scoped browser storage and send it as a header, never in the URL.
 
-Admin authorization uses the MongoDB user's `isAdmin: true` flag as its sole role source. The API verifies its own HMAC-signed JWT locally using `TOKEN_SECRET_KEY` and looks up the current user role for protected operations. Firebase sign-in only creates or links customer accounts; it cannot grant administrator access. The API links a verified Firebase identity to an existing account by its verified email and stores the Firebase UID privately, never in user responses.
+Order states are `pending`, `processing`, `shipped`, `in delivery`, and
+`cancelled`. Active orders progress from pending to processing, shipped, and
+in delivery; cancellation is allowed from each active state.
+Cancelled orders are terminal. Legacy `completed` orders remain visible as
+read-only delivered records.
+
+Admin authorization uses the MongoDB user's `isAdmin` and `isSuperAdmin` flags. The API verifies its own HMAC-signed JWT locally using `TOKEN_SECRET_KEY` and looks up the current role for protected operations. Firebase sign-in only creates or links customer accounts; it cannot grant administrator access. The API links a verified Firebase identity to an existing account by its verified email and stores the Firebase UID privately, never in user responses.
 
 Delivery fees are estimates entered by an administrator; there is no direct DHL or Bosta quote integration. Before checkout can be submitted, configure at least one area using the admin-only `PUT /api/admin/shipping-rates` endpoint with an API bearer token for an account authorized as an admin:
 
@@ -77,19 +91,19 @@ Existing admin routes are:
 - `GET /api/admin/stats`
 - `PUT /api/admin/shipping-rates`
 - `GET /api/dashboard`
-- Product writes: `POST /api/products`, `PATCH /api/products/:id`, `DELETE /api/products/:id`, and `DELETE /api/products/:id/images/:index`. Product catalog and search `GET` routes are public.
-- Category writes: `POST /api/categories`, `PATCH /api/categories/:id`, and `DELETE /api/categories/:id`. Category listing is public.
+- Product management: `GET /api/products/admin/all` lists all products for administrators; `POST /api/products`, `PATCH /api/products/:id`, `DELETE /api/products/:id`, and `DELETE /api/products/:id/images/:index` manage product records and images. `isActive=false` disables a product; `stock=false` marks it sold out. Public product routes hide disabled products and products in disabled categories; sold-out products remain visible but cannot be ordered.
+- Category management: `GET /api/categories/admin/all` lists all categories for administrators; `POST /api/categories`, `PATCH /api/categories/:id`, and `DELETE /api/categories/:id` manage categories. Disabled categories are hidden from public category and product listings.
 - Contact management: `GET /api/contact`, `GET /api/contact/new`, `GET /api/contact/search/:search`, `GET /api/contact/read`, `GET /api/contact/:id` (mark as read), and `DELETE /api/contact/:id`. Creating a contact message is public.
 - Order management: `GET /api/orders`, `PATCH /api/orders/:id`, and `DELETE /api/orders/:id`. Creating an order uses the rate-limited, customer-authenticated `POST /api/orders`; owner-only tracking uses `GET /api/orders/track/:orderId`. The capability-key guest tracking route is retained for legacy orders only.
-- User management: `GET /api/users`, `GET /api/users/search/:search`, `GET /api/users/filter`, `PATCH /api/users/:id`, `PATCH /api/users/:id/role`, and `DELETE /api/users/:id`. The ordinary update route accepts only allowlisted profile fields; role changes use the separate audited role route. Customer profile routes require authentication and are not admin operations.
+- User management: `GET /api/users`, `GET /api/users/search/:search`, and `GET /api/users/filter` support role/status filtering; `POST /api/users` is superadmin-only and creates administrator accounts only; `PATCH /api/users/:id/role` is superadmin-only; and `PATCH /api/users/:id/status` lets administrators suspend/reactivate customers (only the superadmin can change another administrator's status). There is no user deletion route. Client accounts are created through public guest registration, not by administrators. Profile edits remain self-service only.
 
-List endpoints for products, orders, users, and contact messages accept `page` and `limit` query parameters. The default page size is 25 and the maximum is 100; responses retain their `data` array and include `pagination: { page, limit, hasMore }`. Product listing/category endpoints and contact listings accept `search`; contact listings also accept `status=all|unread|read` and `sort=newest|oldest` (defaults: `all` and `newest`). Search terms are escaped and limited to 100 characters. The dashboard and storefront should request bounded pages rather than fetching complete collections. MongoDB indexes support the list filters/sorts; verify actual query plans and latency against production-like data before release.
+List endpoints for products, orders, users, and contact messages accept `page` and `limit` query parameters. The default page size is 25 and the maximum is 100; responses retain their `data` array and include `pagination: { page, limit, hasMore }`. Product listing/category endpoints and contact listings accept `search`; contact listings also accept `status=all|unread|read` and `sort=newest|oldest` (defaults: `all` and `newest`). User listings accept `roleFilter=all|admin|client` and `statusFilter=all|active|suspended`. Search terms are escaped and limited to 100 characters. Dashboard catalog pages fetch bounded pages until all products are loaded; storefront lists remain paginated. MongoDB indexes support the list filters/sorts; verify actual query plans and latency against production-like data before release.
 
-Order status transitions currently allow `pending → in delivery` or `cancelled`, then `in delivery → completed` or `cancelled`; `completed` and `cancelled` are terminal. Payment status transitions allow `unpaid → paid → refunded`. Unchanged values are allowed, and admin order/payment-status changes are recorded in the audit collection. Confirm that these state transitions match the business policy before release.
+Order status transitions allow `pending → processing → shipped → in delivery`; cancellation is allowed from each active state, and `cancelled` is terminal. Legacy `completed` orders remain read-only delivered records. Payment status transitions allow `unpaid → paid → refunded`. Unchanged values are allowed, and admin order/payment-status changes are recorded in the audit collection. Confirm that these state transitions match the business policy before release.
 
 Customer profile, cart/favorites, user-order-list, order creation, and account-based order-tracking routes require authentication. The legacy guest tracking route requires the original checkout UUIDv4 key and returns no customer or product details. No customer details, product writes, category writes, order lists, or order status management are public.
 
-The API allows only exact HTTPS origins listed in `FRONTEND_URL`. Keep the current storefront origin and add `https://dashboard.elhoda.com` to that comma-separated allowlist when the dashboard is deployed, for example `https://store.example.com,https://dashboard.elhoda.com`. Do not use a wildcard, suffix matching, or `*`; an unlisted origin must remain blocked. Authentication uses explicit bearer headers, not cookies. [`.env.example`](./.env.example) contains placeholders only.
+The API allows only exact HTTPS origins listed in `FRONTEND_URL`. For the production storefront, either `https://elhodah.shop` or `https://www.elhodah.shop` in that list enables both exact first-party origins; the apex domain redirects visitors to `www`. Add the exact dashboard origin to the comma-separated allowlist when deployed. Do not use a wildcard, suffix matching, or `*`; unlisted origins must remain blocked. Authentication uses explicit bearer headers, not cookies. [`.env.example`](./.env.example) contains placeholders only.
 
 The order endpoint uses the existing in-memory write limiter (20 requests per IP per hour), in addition to requiring authentication. This protects a single process but is not shared across serverless instances or restarts; configure a shared rate-limit store at the host before production if the deployment uses multiple instances.
 

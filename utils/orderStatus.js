@@ -1,10 +1,11 @@
-const ORDER_STATUSES = ['pending', 'in delivery', 'completed', 'cancelled'];
+const ORDER_STATUSES = ['pending', 'processing', 'shipped', 'in delivery', 'cancelled'];
 const PAYMENT_STATUSES = ['paid', 'unpaid', 'refunded'];
 
 const ORDER_STATUS_TRANSITIONS = {
-  pending: ['in delivery', 'cancelled'],
-  'in delivery': ['completed', 'cancelled'],
-  completed: [],
+  pending: ['processing', 'cancelled'],
+  processing: ['shipped', 'cancelled'],
+  shipped: ['in delivery', 'cancelled'],
+  'in delivery': ['cancelled'],
   cancelled: [],
 };
 

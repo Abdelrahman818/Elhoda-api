@@ -3,6 +3,7 @@ const AdminAuditLog = require('../models/AdminAuditLog');
 const Joi = require('joi');
 const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
+const { getUserRole } = require('../utils/userRole');
 const {
   parsePagination,
   applyPagination,
@@ -16,7 +17,7 @@ const createUserSchema = Joi.object({
   name: Joi.string().trim().min(1).max(120).required(),
   email: Joi.string().trim().email({ tlds: { allow: false } }).lowercase().max(254).required(),
   password: Joi.string().min(8).max(72).required(),
-  isAdmin: Joi.boolean().required(),
+  role: Joi.valid('admin').required(),
 }).unknown(false);
 
 function findUserByEmail(email) {
@@ -30,6 +31,12 @@ async function createUser(req, res) {
   const { error, value } = createUserSchema.validate(req.body, { abortEarly: true });
   if (error) {
     return res.status(400).json({ successful: false, msg: error.details[0].message });
+  }
+  if (req.isSuperAdmin !== true) {
+    return res.status(403).json({
+      successful: false,
+      msg: 'Only the superadministrator can create accounts',
+    });
   }
   if (Buffer.byteLength(value.password, 'utf8') > 72) {
     return res.status(400).json({
@@ -50,7 +57,7 @@ async function createUser(req, res) {
       name: value.name,
       email: value.email,
       pwd: await bcrypt.hash(value.password, passwordHashRounds),
-      isAdmin: value.isAdmin,
+      isAdmin: true,
     });
 
     try {
@@ -60,7 +67,7 @@ async function createUser(req, res) {
         targetType: 'user',
         targetId: String(user._id),
         before: { exists: false },
-        after: { isAdmin: user.isAdmin === true },
+        after: { role: 'admin' },
       });
     } catch (auditError) {
       console.error('Admin user creation audit write failed', {
@@ -81,7 +88,9 @@ async function createUser(req, res) {
         _id: user._id,
         name: user.name,
         email: user.email,
+        role: getUserRole(user),
         isAdmin: user.isAdmin === true,
+        isSuperAdmin: user.isSuperAdmin === true,
       },
     });
   } catch (createError) {
@@ -104,11 +113,50 @@ async function createUser(req, res) {
  * @description This method gets all users in the database
  * @access Private
  */
-async function getAllUsers(req, res) {
+function buildUserFilter(query, searchOverride) {
+  const { roleFilter, statusFilter } = query;
+  const search = searchOverride === undefined ? query.search : searchOverride;
+  if (roleFilter && !['all', 'admin', 'client', 'customer'].includes(roleFilter)) {
+    const error = new Error('Invalid role filter');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (statusFilter && !['all', 'active', 'suspended', 'inactive'].includes(statusFilter)) {
+    const error = new Error('Invalid status filter');
+    error.statusCode = 400;
+    throw error;
+  }
+  if (search !== undefined && typeof search !== 'string') {
+    const error = new Error('Invalid search term');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const filter = { isSuperAdmin: { $ne: true } };
+  if (roleFilter === 'admin') filter.isAdmin = true;
+  if (roleFilter === 'client' || roleFilter === 'customer') {
+    filter.isAdmin = { $ne: true };
+  }
+  if (statusFilter === 'active') filter.isActive = { $ne: false };
+  if (statusFilter === 'suspended' || statusFilter === 'inactive') {
+    filter.isActive = false;
+  }
+  if (search?.trim()) {
+    const escapedSearch = escapeSearchTerm(search.trim());
+    filter.$or = [
+      { name: { $regex: escapedSearch, $options: 'i' } },
+      { email: { $regex: escapedSearch, $options: 'i' } },
+    ];
+  }
+  return filter;
+}
+
+async function listUsers(req, res, searchOverride) {
   try {
+    const filter = buildUserFilter(req.query, searchOverride);
     const pagination = parsePagination(req.query);
     const users = await applyPagination(
-      Users.find().select('-pwd'),
+      Users.find(filter).select('-pwd'),
       pagination,
       { createdAt: -1, _id: -1 }
     );
@@ -116,6 +164,10 @@ async function getAllUsers(req, res) {
     return res.status(200).json({
       successful: true,
       ...result,
+      data: result.data.map((user) => ({
+        ...(typeof user.toJSON === 'function' ? user.toJSON() : user),
+        role: getUserRole(user),
+      })),
     });
   } catch (error) {
     return res.status(error.statusCode || 500).json({
@@ -125,62 +177,24 @@ async function getAllUsers(req, res) {
   }
 }
 
-/**
- * @method PATCH
- * @description This method modifies a user in the database
- * @access Private
- */
-async function modifyUser(req, res) {
-  try {
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
-    }
-
-    const schema = Joi.object({
-      name: Joi.string().trim().min(1).max(120),
-      email: Joi.string().trim().email().lowercase().max(254),
-      phone: Joi.string().trim().max(40).allow(null),
-      address: Joi.string().trim().max(1000).allow(null),
-      governorate: Joi.string().trim().max(80).allow(null),
-      isActive: Joi.boolean(),
-    }).min(1).unknown(false);
-    const { error, value: updates } = schema.validate(req.body, { abortEarly: true });
-
-    if (error) {
-      return res.status(400).json({
-        successful: false,
-        msg: error.details[0].message,
-      });
-    }
-
-    const user = await Users.findByIdAndUpdate(id, updates, {
-      new: true,
-      runValidators: true,
-    });
-
-    if (!user) {
-      return res.status(404).json({
-        successful: false,
-        msg: 'User not found',
-      });
-    }
-
-    return res.status(200).json({
-      successful: true,
-      msg: 'User updated successfully',
-    });
-
-  } catch (error) {
-    return res.status(500).json({
-      successful: false,
-      msg: error.statusCode === 400 ? error.message : 'Unable to update user right now',
-    });
-  }
+function getAllUsers(req, res) {
+  return listUsers(req, res);
 }
 
+/**
+ * @method PATCH
+ * @description Updates a user's administrator role
+ * @access Private (Superadministrator only)
+ */
 async function updateUserRole(req, res) {
   try {
+    if (req.isSuperAdmin !== true) {
+      return res.status(403).json({
+        successful: false,
+        msg: 'Only the superadministrator can change administrator roles',
+      });
+    }
+
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) {
       return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
@@ -193,7 +207,7 @@ async function updateUserRole(req, res) {
     }
 
     const schema = Joi.object({
-      isAdmin: Joi.boolean().required(),
+      role: Joi.string().valid('admin', 'client').required(),
     }).unknown(false);
     const { error, value } = schema.validate(req.body, { abortEarly: true });
     if (error) {
@@ -203,22 +217,37 @@ async function updateUserRole(req, res) {
       });
     }
 
-    const currentUser = await Users.findById(id).select('isAdmin');
+    const currentUser = await Users.findById(id).select('isAdmin isSuperAdmin');
     if (!currentUser) {
       return res.status(404).json({ successful: false, msg: 'User not found' });
     }
+    if (currentUser.isSuperAdmin === true) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'The superadministrator role cannot be changed',
+      });
+    }
 
-    if (currentUser.isAdmin === value.isAdmin) {
+    const nextIsAdmin = value.role === 'admin';
+    if (currentUser.isAdmin === nextIsAdmin) {
       return res.status(200).json({
         successful: true,
         msg: 'User role is unchanged',
-        data: { _id: currentUser._id, isAdmin: currentUser.isAdmin },
+        data: {
+          _id: currentUser._id,
+          role: getUserRole(currentUser),
+          isAdmin: currentUser.isAdmin,
+        },
       });
     }
 
     const user = await Users.findOneAndUpdate(
-      { _id: id, isAdmin: currentUser.isAdmin },
-      { isAdmin: value.isAdmin },
+      {
+        _id: id,
+        isSuperAdmin: { $ne: true },
+        ...(currentUser.isAdmin === true ? { isAdmin: true } : { isAdmin: { $ne: true } }),
+      },
+      { isAdmin: nextIsAdmin },
       {
       new: true,
       runValidators: true,
@@ -237,8 +266,8 @@ async function updateUserRole(req, res) {
         action: 'user.role.updated',
         targetType: 'user',
         targetId: String(user._id),
-        before: { isAdmin: currentUser.isAdmin },
-        after: { isAdmin: user.isAdmin },
+        before: { role: getUserRole(currentUser) },
+        after: { role: getUserRole(user) },
       });
     } catch (auditError) {
       console.error('Admin role change audit write failed', {
@@ -255,7 +284,7 @@ async function updateUserRole(req, res) {
     return res.status(200).json({
       successful: true,
       msg: 'User role updated successfully',
-      data: { _id: user._id, isAdmin: user.isAdmin },
+      data: { _id: user._id, role: getUserRole(user), isAdmin: user.isAdmin },
     });
   } catch (error) {
     console.error('Admin role update failed', { error: error.name || 'Error' });
@@ -271,81 +300,12 @@ async function updateUserRole(req, res) {
  * @description This method gets only the matched users from the database
  * @access Private
  */
-async function getMatchedUsers(req, res) {
-  try {
-    const { search } = req.params;
-    const pagination = parsePagination(req.query);
-    const escapedSearch = escapeSearchTerm(search);
-    const matchedUsers = await applyPagination(Users.find({
-      $or: [
-        { name: { $regex: escapedSearch, $options: 'i' } },
-        { email: { $regex: escapedSearch, $options: 'i' } },
-      ],
-    }).select('-pwd'), pagination, { createdAt: -1, _id: -1 });
-    const result = createPage(matchedUsers, pagination);
-    return res.status(200).json({
-      successful: true,
-      ...result,
-    });
-  } catch (error) {
-    return res.status(error.statusCode || 500).json({
-      successful: false,
-      msg: error.statusCode ? error.message : 'Unable to search users right now',
-    });
-  }
+function getMatchedUsers(req, res) {
+  return listUsers(req, res, req.params.search);
 }
 
-/**
- * @method GET
- * @description This method filters users by their role and ststus
- * @access Private
- */
-async function filteredUsers(req, res) {
-  try {
-    const { roleFilter, statusFilter } = req.query;
-    const pagination = parsePagination(req.query);
-    if (roleFilter && !['admin', 'customer'].includes(roleFilter)) {
-      return res.status(400).json({ successful: false, msg: 'Invalid role filter' });
-    }
-    if (statusFilter && !['active', 'inactive'].includes(statusFilter)) {
-      return res.status(400).json({ successful: false, msg: 'Invalid status filter' });
-    }
-    let admin;
-    let active;
-    let filterCriteria = {};
-
-    if (roleFilter && roleFilter === 'admin')
-      admin = true;
-    else if (roleFilter && roleFilter === 'customer')
-      admin = false;
-    if (statusFilter && statusFilter === 'active')
-      active = true;
-    else if (statusFilter && statusFilter === 'inactive')
-      active = false;
-
-    if (admin !== undefined)
-      filterCriteria.isAdmin = admin;
-    if (active !== undefined)
-      filterCriteria.isActive = active;
-
-    const filteredUsers = await applyPagination(
-      Users.find(filterCriteria).select('-pwd'),
-      pagination,
-      { createdAt: -1, _id: -1 }
-    );
-    const result = createPage(filteredUsers, pagination);
-
-    return res.status(200).json({
-      successful: true,
-      ...result,
-    });
-
-  } catch (error) {
-    return res.status(error.statusCode || 500).json({
-      successful: false,
-      msg: error.statusCode ? error.message : 'Unable to filter users right now',
-    });
-  }
+function filteredUsers(req, res) {
+  return listUsers(req, res);
 }
 
 /**
@@ -420,21 +380,115 @@ async function getUserInfo(req, res) {
   }
 }
 
-async function deleteUser(req, res) {
+async function updateUserStatus(req, res) {
   try {
     const { id } = req.params;
-    const user = await Users.findByIdAndDelete(id);
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
+    }
 
-    if (!user) {
+    const schema = Joi.object({
+      status: Joi.string().valid('active', 'suspended').required(),
+    }).unknown(false);
+    const { error, value } = schema.validate(req.body, { abortEarly: true });
+    if (error) {
+      return res.status(400).json({
+        successful: false,
+        msg: error.details[0].message,
+      });
+    }
+
+    if (String(req.userId) === String(id)) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'You cannot suspend or reactivate your own account',
+      });
+    }
+
+    const target = await Users.findById(id).select('isAdmin isSuperAdmin isActive');
+    if (!target) {
       return res.status(404).json({
         successful: false,
         msg: 'User not found',
       });
     }
+    if (target.isSuperAdmin === true) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'The configured superadministrator cannot be suspended',
+      });
+    }
+    if (target.isAdmin === true && req.isSuperAdmin !== true) {
+      return res.status(403).json({
+        successful: false,
+        msg: 'Only the superadministrator can suspend administrator accounts',
+      });
+    }
+
+    const nextIsActive = value.status === 'active';
+    const currentIsActive = target.isActive !== false;
+    if (currentIsActive === nextIsActive) {
+      return res.status(200).json({
+        successful: true,
+        msg: 'User status is unchanged',
+        data: {
+          _id: target._id,
+          status: currentIsActive ? 'active' : 'suspended',
+          role: getUserRole(target),
+        },
+      });
+    }
+
+    const user = await Users.findOneAndUpdate(
+      {
+        _id: id,
+        isSuperAdmin: { $ne: true },
+        ...(target.isAdmin === true ? { isAdmin: true } : { isAdmin: { $ne: true } }),
+        ...(currentIsActive ? { isActive: { $ne: false } } : { isActive: false }),
+      },
+      {
+        $set: { isActive: nextIsActive },
+        $inc: { authVersion: 1 },
+      },
+      { new: true, runValidators: true }
+    );
+
+    if (!user) {
+      return res.status(409).json({
+        successful: false,
+        msg: 'User status changed during this update. Reload and retry.',
+      });
+    }
+
+    try {
+      await AdminAuditLog.create({
+        actorUser: req.userId,
+        action: 'user.status.updated',
+        targetType: 'user',
+        targetId: String(user._id),
+        before: { status: currentIsActive ? 'active' : 'suspended' },
+        after: { status: nextIsActive ? 'active' : 'suspended' },
+      });
+    } catch (auditError) {
+      console.error('User status audit write failed', {
+        actorUserId: String(req.userId),
+        targetUserId: String(user._id),
+        error: auditError.name || 'Error',
+      });
+      return res.status(500).json({
+        successful: false,
+        msg: 'The user status changed, but its audit record could not be saved. Reload and verify the account.',
+      });
+    }
 
     return res.status(200).json({
       successful: true,
-      msg: 'User deleted successfully',
+      msg: nextIsActive ? 'User reactivated successfully' : 'User suspended successfully',
+      data: {
+        _id: user._id,
+        status: nextIsActive ? 'active' : 'suspended',
+        role: getUserRole(user),
+      },
     });
   } catch (error) {
     return res.status(500).json({
@@ -447,11 +501,10 @@ async function deleteUser(req, res) {
 module.exports = {
   createUser,
   getAllUsers,
-  modifyUser,
   updateUserRole,
   getMatchedUsers,
   filteredUsers,
   updateProfile,
   getUserInfo,
-  deleteUser,
+  updateUserStatus,
 };

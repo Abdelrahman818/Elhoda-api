@@ -4,7 +4,13 @@ const jwt = require('jsonwebtoken');
 
 const Users = require('../models/Users');
 const authController = require('../controllers/authController');
-const { authorizingUser, verifyAdmin, defineRole } = require('../middleware/verifyUser');
+const {
+  authorizingUser,
+  optionallyAuthorizingUser,
+  verifyAdmin,
+  verifySuperAdmin,
+  defineRole,
+} = require('../middleware/verifyUser');
 
 const originalTokenSecret = process.env.TOKEN_SECRET_KEY;
 process.env.TOKEN_SECRET_KEY = 'unit-test-api-secret-that-is-not-a-real-credential';
@@ -70,6 +76,7 @@ test('registers a customer with a hashed password and API-signed access token', 
   assert.notEqual(createdData.pwd, 'secure-password-1');
   assert.equal(await require('bcrypt').compare('secure-password-1', createdData.pwd), true);
   assert.equal(res.body.data.user.isAdmin, false);
+  assert.equal(res.body.data.user.role, 'client');
   assert.equal(res.body.data.user.pwd, undefined);
   const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY, {
     algorithms: ['HS256'],
@@ -174,8 +181,11 @@ test('creates the configured initial admin on login when no admin exists', async
   assert.equal(createdUser.name, 'Platform Admin');
   assert.equal(createdUser.email, 'admin@example.test');
   assert.equal(createdUser.isAdmin, true);
+  assert.equal(createdUser.isSuperAdmin, true);
   assert.equal(await bcrypt.compare('initial-admin-password-1', createdUser.pwd), true);
   assert.equal(res.body.data.user.isAdmin, true);
+  assert.equal(res.body.data.user.isSuperAdmin, true);
+  assert.equal(res.body.data.user.role, 'superadmin');
   const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY);
   assert.equal(payload.sub, 'initial-admin-id');
 
@@ -190,16 +200,14 @@ test('creates the configured initial admin on login when no admin exists', async
   assert.equal(subsequentLogin.body.data.user.isAdmin, true);
 });
 
-test('does not bootstrap configured admin credentials when another admin exists', async (t) => {
+test('configured initial admin credentials bootstrap the superadmin despite other admins', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
-  const originalCountDocuments = Users.countDocuments;
   const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
   const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
   t.after(() => {
     Users.findOne = originalFindOne;
     Users.create = originalCreate;
-    Users.countDocuments = originalCountDocuments;
     if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
     else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
     if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
@@ -208,9 +216,12 @@ test('does not bootstrap configured admin credentials when another admin exists'
 
   process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
   process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
-  Users.countDocuments = async () => 1;
-  Users.findOne = () => ({ select: async () => null });
-  Users.create = async () => assert.fail('must not create another administrator');
+  let createdUser;
+  Users.findOne = () => ({ select: async () => createdUser });
+  Users.create = async (data) => {
+    createdUser = { ...data, _id: 'initial-admin-id', authVersion: 0 };
+    return createdUser;
+  };
 
   const res = mockResponse();
   await authController.login({
@@ -220,18 +231,16 @@ test('does not bootstrap configured admin credentials when another admin exists'
     },
   }, res);
 
-  assert.equal(res.statusCode, 401);
-  assert.equal(res.body.msg, 'Email or password is incorrect');
+  assert.equal(res.statusCode, 200);
+  assert.equal(createdUser.isSuperAdmin, true);
 });
 
 test('allows configured credentials for the existing active initial admin after other admins are added', async (t) => {
   const originalFindOne = Users.findOne;
-  const originalCountDocuments = Users.countDocuments;
   const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
   const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
   t.after(() => {
     Users.findOne = originalFindOne;
-    Users.countDocuments = originalCountDocuments;
     if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
     else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
     if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
@@ -240,12 +249,12 @@ test('allows configured credentials for the existing active initial admin after 
 
   process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
   process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
-  Users.countDocuments = async () => 1;
   Users.findOne = () => ({
     select: async () => ({
       _id: 'initial-admin-id',
       email: 'admin@example.test',
       isAdmin: true,
+      isSuperAdmin: true,
       isActive: true,
       authVersion: 0,
     }),
@@ -261,6 +270,7 @@ test('allows configured credentials for the existing active initial admin after 
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.data.user.isAdmin, true);
+  assert.equal(res.body.data.user.isSuperAdmin, true);
   const payload = jwt.verify(res.body.data.token, process.env.TOKEN_SECRET_KEY);
   assert.equal(payload.sub, 'initial-admin-id');
 });
@@ -268,13 +278,11 @@ test('allows configured credentials for the existing active initial admin after 
 test('does not promote a registered customer using configured admin credentials', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
-  const originalCountDocuments = Users.countDocuments;
   const originalAdminEmail = process.env.INITIAL_ADMIN_EMAIL;
   const originalAdminPassword = process.env.INITIAL_ADMIN_PASSWORD;
   t.after(() => {
     Users.findOne = originalFindOne;
     Users.create = originalCreate;
-    Users.countDocuments = originalCountDocuments;
     if (originalAdminEmail === undefined) delete process.env.INITIAL_ADMIN_EMAIL;
     else process.env.INITIAL_ADMIN_EMAIL = originalAdminEmail;
     if (originalAdminPassword === undefined) delete process.env.INITIAL_ADMIN_PASSWORD;
@@ -283,7 +291,6 @@ test('does not promote a registered customer using configured admin credentials'
 
   process.env.INITIAL_ADMIN_EMAIL = 'admin@example.test';
   process.env.INITIAL_ADMIN_PASSWORD = 'initial-admin-password-1';
-  Users.countDocuments = async () => 0;
   Users.findOne = () => ({
     select: async () => ({
       _id: 'customer-record-id',
@@ -375,6 +382,59 @@ test('accepts a valid API token and attaches the current database user', async (
   assert.equal(req.userId, user._id);
   assert.equal(req.isAdmin, false);
   assert.equal(res.statusCode, null);
+});
+
+test('optional catalog authorization preserves public access and recognizes admins', async (t) => {
+  const originalFindById = Users.findById;
+  t.after(() => {
+    Users.findById = originalFindById;
+  });
+
+  const anonymousRequest = makeRequest();
+  const anonymousResponse = mockResponse();
+  let anonymousNextCalled = false;
+  await optionallyAuthorizingUser(anonymousRequest, anonymousResponse, () => {
+    anonymousNextCalled = true;
+  });
+  assert.equal(anonymousNextCalled, true);
+  assert.equal(anonymousRequest.isAdmin, false);
+  assert.equal(anonymousRequest.isSuperAdmin, false);
+  assert.equal(anonymousResponse.statusCode, null);
+
+  const admin = {
+    _id: 'admin-record-id',
+    isAdmin: true,
+    isSuperAdmin: true,
+    isActive: true,
+    authVersion: 0,
+  };
+  Users.findById = () => mockUserQuery(admin);
+  const token = jwt.sign(
+    { ver: 0 },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: admin._id,
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  const adminRequest = makeRequest(token);
+  const adminResponse = mockResponse();
+  let adminNextCalled = false;
+  await optionallyAuthorizingUser(adminRequest, adminResponse, () => {
+    adminNextCalled = true;
+  });
+  assert.equal(adminNextCalled, true);
+  assert.equal(adminRequest.isAdmin, true);
+  assert.equal(adminRequest.isSuperAdmin, true);
+  assert.equal(adminResponse.statusCode, null);
+
+  const invalidResponse = mockResponse();
+  await optionallyAuthorizingUser(makeRequest('invalid-token'), invalidResponse, () => {
+    assert.fail('an invalid token must not receive anonymous access');
+  });
+  assert.equal(invalidResponse.statusCode, 401);
 });
 
 test('rejects invalid, expired, inactive, and revoked tokens', async (t) => {
@@ -476,12 +536,60 @@ test('admin access uses the current database role, not a client-provided claim',
   });
   assert.equal(roleNextCalled, true);
   assert.equal(roleResponse.body.isAdmin, false);
+  assert.equal(roleResponse.body.isSuperAdmin, false);
+  assert.equal(roleResponse.body.role, 'client');
 
   const adminResponse = mockResponse();
   let adminNextCalled = false;
   await verifyAdmin(makeRequest(token), adminResponse, () => { adminNextCalled = true; });
   assert.equal(adminNextCalled, false);
   assert.equal(adminResponse.statusCode, 403);
+});
+
+test('superadministrator access requires the current database superadmin flag', async (t) => {
+  const originalFindById = Users.findById;
+  t.after(() => {
+    Users.findById = originalFindById;
+  });
+
+  const token = jwt.sign(
+    { ver: 0, isAdmin: true, isSuperAdmin: true },
+    process.env.TOKEN_SECRET_KEY,
+    {
+      algorithm: 'HS256',
+      subject: 'administrator-id',
+      issuer: 'elhoda-api',
+      audience: 'elhoda-client',
+    }
+  );
+  Users.findById = () => mockUserQuery({
+    _id: 'administrator-id',
+    isAdmin: true,
+    isSuperAdmin: false,
+    isActive: true,
+    authVersion: 0,
+  });
+
+  const denied = mockResponse();
+  await verifySuperAdmin(makeRequest(token), denied, () => {
+    assert.fail('an administrator must not receive superadmin access from token claims');
+  });
+  assert.equal(denied.statusCode, 403);
+
+  Users.findById = () => mockUserQuery({
+    _id: 'administrator-id',
+    isAdmin: true,
+    isSuperAdmin: true,
+    isActive: true,
+    authVersion: 0,
+  });
+  const allowed = mockResponse();
+  let nextCalled = false;
+  const request = makeRequest(token);
+  await verifySuperAdmin(request, allowed, () => { nextCalled = true; });
+  assert.equal(nextCalled, true);
+  assert.equal(request.isSuperAdmin, true);
+  assert.equal(allowed.statusCode, null);
 });
 
 test('logout invalidates existing tokens by incrementing the account token version', async (t) => {

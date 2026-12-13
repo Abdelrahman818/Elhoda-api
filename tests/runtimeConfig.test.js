@@ -15,6 +15,8 @@ const productionEnvironment = {
   CLOUDINARY_CLOUD_NAME: 'elhoda',
   CLOUDINARY_API_KEY: 'test-api-key',
   CLOUDINARY_API_SECRET: 'test-api-secret',
+  INITIAL_ADMIN_EMAIL: 'root@example.test',
+  INITIAL_ADMIN_PASSWORD: 'secure-test-password-1',
 };
 
 test('requires secrets and HTTPS origins in production', () => {
@@ -36,6 +38,18 @@ test('requires secrets and HTTPS origins in production', () => {
     () => validateRuntimeEnvironment({ ...productionEnvironment, TOKEN_SECRET_KEY: 'short' }),
     /at least 32 characters/
   );
+  assert.throws(
+    () => validateRuntimeEnvironment({ ...productionEnvironment, INITIAL_ADMIN_PASSWORD: '' }),
+    /INITIAL_ADMIN_PASSWORD/
+  );
+  assert.throws(
+    () => validateRuntimeEnvironment({ ...productionEnvironment, INITIAL_ADMIN_PASSWORD: 'short' }),
+    /12 and 72 bytes/
+  );
+  assert.throws(
+    () => validateRuntimeEnvironment({ ...productionEnvironment, INITIAL_ADMIN_EMAIL: 'invalid' }),
+    /valid email/
+  );
 });
 
 test('Firebase configuration is optional for API startup', () => {
@@ -54,6 +68,21 @@ test('accepts comma-separated exact origins and rejects paths', () => {
   assert.throws(
     () => getFrontendOrigins('https://store.example.com/admin', 'production'),
     /exact HTTPS origins/
+  );
+});
+
+test('allows both exact first-party storefront origins when either is configured', () => {
+  assert.deepEqual(
+    getFrontendOrigins('https://www.elhodah.shop', 'production'),
+    ['https://www.elhodah.shop', 'https://elhodah.shop']
+  );
+  assert.deepEqual(
+    getFrontendOrigins('https://elhodah.shop', 'production'),
+    ['https://elhodah.shop', 'https://www.elhodah.shop']
+  );
+  assert.deepEqual(
+    getFrontendOrigins('https://preview.example.com', 'production'),
+    ['https://preview.example.com']
   );
 });
 

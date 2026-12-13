@@ -5,6 +5,7 @@ const Fav = require('../models/Fav');
 const Products = require('../models/Products');
 const Users = require('../models/Users');
 const Contacts = require('../models/Contact');
+const usersRouter = require('../routes/users');
 const {
   getAllUsers,
   getMatchedUsers,
@@ -53,6 +54,31 @@ function mockResponse() {
     },
   };
 }
+
+test('user profile updates are self-only and role changes are superadmin-only', () => {
+  const routes = usersRouter.stack.map((layer) => layer.route).filter(Boolean);
+  assert.equal(
+    routes.some((route) => route.path === '/:id' && route.methods.delete),
+    false,
+  );
+  const createRoute = routes.find((route) => route.path === '/' && route.methods.post);
+  assert.equal(createRoute.stack[0].name, 'verifySuperAdmin');
+  const profileRoute = routes.find((route) => route.path === '/profile');
+  assert.deepEqual(profileRoute.stack.map((handler) => handler.name), [
+    'authorizingUser',
+    'updateProfile',
+  ]);
+  const roleRoute = routes.find((route) => route.path === '/:id/role');
+  assert.deepEqual(roleRoute.stack.map((handler) => handler.name), [
+    'verifySuperAdmin',
+    'updateUserRole',
+  ]);
+  const statusRoute = routes.find((route) => route.path === '/:id/status');
+  assert.deepEqual(statusRoute.stack.map((handler) => handler.name), [
+    'verifyAdmin',
+    'updateUserStatus',
+  ]);
+});
 
 test('favorites use the authenticated application user for every operation', async (t) => {
   const originalFind = Fav.find;
@@ -178,13 +204,28 @@ test('admin user list, search, and filters exclude legacy password fields', asyn
     return pagedQuery([legacyUser]);
   };
 
-  Users.find = assertQuery({});
+  Users.find = assertQuery({ isSuperAdmin: { $ne: true } });
   const listResponse = mockResponse();
   await getAllUsers({ query: {} }, listResponse);
   assert.equal(listResponse.statusCode, 200);
   assert.equal(JSON.parse(JSON.stringify(listResponse.body)).data[0].pwd, undefined);
 
   Users.find = assertQuery({
+    isSuperAdmin: { $ne: true },
+    isAdmin: true,
+    $or: [
+      { name: { $regex: 'legacy', $options: 'i' } },
+      { email: { $regex: 'legacy', $options: 'i' } },
+    ],
+  });
+  const combinedFilterResponse = mockResponse();
+  await getAllUsers({
+    query: { roleFilter: 'admin', search: 'legacy' },
+  }, combinedFilterResponse);
+  assert.equal(combinedFilterResponse.statusCode, 200);
+
+  Users.find = assertQuery({
+    isSuperAdmin: { $ne: true },
     $or: [
       { name: { $regex: 'legacy', $options: 'i' } },
       { email: { $regex: 'legacy', $options: 'i' } },
@@ -195,13 +236,36 @@ test('admin user list, search, and filters exclude legacy password fields', asyn
   assert.equal(searchResponse.statusCode, 200);
   assert.equal(JSON.parse(JSON.stringify(searchResponse.body)).data[0].pwd, undefined);
 
-  Users.find = assertQuery({ isAdmin: false, isActive: true });
+  Users.find = assertQuery({
+    isSuperAdmin: { $ne: true },
+    isAdmin: { $ne: true },
+    isActive: { $ne: false },
+  });
   const filterResponse = mockResponse();
   await filteredUsers({
-    query: { roleFilter: 'customer', statusFilter: 'active' },
+    query: { roleFilter: 'client', statusFilter: 'active' },
   }, filterResponse);
   assert.equal(filterResponse.statusCode, 200);
   assert.equal(JSON.parse(JSON.stringify(filterResponse.body)).data[0].pwd, undefined);
+
+  Users.find = assertQuery({
+    isSuperAdmin: { $ne: true },
+    isAdmin: { $ne: true },
+    isActive: false,
+    $or: [
+      { name: { $regex: 'legacy', $options: 'i' } },
+      { email: { $regex: 'legacy', $options: 'i' } },
+    ],
+  });
+  const suspendedClientsResponse = mockResponse();
+  await getAllUsers({
+    query: {
+      roleFilter: 'client',
+      statusFilter: 'suspended',
+      search: 'legacy',
+    },
+  }, suspendedClientsResponse);
+  assert.equal(suspendedClientsResponse.statusCode, 200);
 });
 
 test('legacy password fields are excluded from user query results and JSON responses', () => {

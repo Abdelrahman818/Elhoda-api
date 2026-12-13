@@ -48,13 +48,22 @@ function pagedQuery(items) {
   };
 }
 
+function categoryQuery(categories = []) {
+  return {
+    distinct: async () => categories.map(({ name }) => name),
+    then(resolve, reject) {
+      return Promise.resolve(categories).then(resolve, reject);
+    },
+  };
+}
+
 test('allows public catalog browsing and rejects unauthenticated order/admin reads', async (t) => {
   readyDatabase(t);
   const originalFind = Products.find;
   const originalCategoriesFind = Categories.find;
   const originalRatesFindOne = ShippingRates.findOne;
   Products.find = () => pagedQuery([{ _id: 'product-1', title: 'Public item', stock: true }]);
-  Categories.find = async () => [];
+  Categories.find = () => categoryQuery();
   ShippingRates.findOne = () => ({
     lean: async () => ({ rates: [{ governorate: 'Cairo', fee: 50 }] }),
   });
@@ -110,12 +119,14 @@ test('creates orders only for authenticated users and associates the account', a
   const originals = {
     findOne: Orders.findOne,
     find: Products.find,
+    findCategories: Categories.find,
     save: Orders.prototype.save,
     shippingFindOne: ShippingRates.findOne,
     findUserById: Users.findById,
     updateUser: Users.findByIdAndUpdate,
   };
   const userId = '507f1f77bcf86cd799439012';
+  Categories.find = () => categoryQuery([{ name: 'Bedroom' }]);
   Users.findById = (id) => {
     assert.equal(id, userId);
     return {
@@ -143,6 +154,7 @@ test('creates orders only for authenticated users and associates the account', a
   Products.find = async () => [{
     _id: '507f1f77bcf86cd799439011',
     title: 'Guest item',
+    category: 'Bedroom',
     price: 120,
     stock: true,
   }];
@@ -152,6 +164,7 @@ test('creates orders only for authenticated users and associates the account', a
   t.after(() => {
     Orders.findOne = originals.findOne;
     Products.find = originals.find;
+    Categories.find = originals.findCategories;
     Orders.prototype.save = originals.save;
     ShippingRates.findOne = originals.shippingFindOne;
     Users.findById = originals.findUserById;

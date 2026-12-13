@@ -1,6 +1,7 @@
 const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const Products = require('../models/Products');
+const Categories = require('../models/Categories');
 const ShippingRates = require('../models/ShippingRates');
 const AdminAuditLog = require('../models/AdminAuditLog');
 const Joi = require('joi');
@@ -75,12 +76,25 @@ async function createOrder(req, res) {
     }
 
     const productIds = [...new Set(req.body.products.map(({ product }) => product))];
-    const catalogProducts = await Products.find({ _id: { $in: productIds } });
+    const catalogProducts = await Products.find({
+      _id: { $in: productIds },
+      isActive: { $ne: false },
+    });
     const productsById = new Map(
       catalogProducts.map((product) => [String(product._id), product])
     );
 
     if (productsById.size !== productIds.length) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'One or more products are no longer available',
+      });
+    }
+
+    const activeCategories = await Categories.find({
+      isActive: { $ne: false },
+    }).distinct('name');
+    if ([...productsById.values()].some((product) => !activeCategories.includes(product.category))) {
       return res.status(400).json({
         successful: false,
         msg: 'One or more products are no longer available',
