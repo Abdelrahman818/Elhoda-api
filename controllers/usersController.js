@@ -1,7 +1,6 @@
 const Users = require('../models/Users');
 const AdminAuditLog = require('../models/AdminAuditLog');
 const Joi = require('joi');
-const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
 const { getUserRole } = require('../utils/userRole');
 const {
@@ -10,103 +9,6 @@ const {
   createPage,
   escapeSearchTerm,
 } = require('../utils/pagination');
-
-const passwordHashRounds = 12;
-
-const createUserSchema = Joi.object({
-  name: Joi.string().trim().min(1).max(120).required(),
-  email: Joi.string().trim().email({ tlds: { allow: false } }).lowercase().max(254).required(),
-  password: Joi.string().min(8).max(72).required(),
-  role: Joi.valid('admin').required(),
-}).unknown(false);
-
-function findUserByEmail(email) {
-  const escapedEmail = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return Users.findOne({
-    email: { $regex: `^${escapedEmail}$`, $options: 'i' },
-  });
-}
-
-async function createUser(req, res) {
-  const { error, value } = createUserSchema.validate(req.body, { abortEarly: true });
-  if (error) {
-    return res.status(400).json({ successful: false, msg: error.details[0].message });
-  }
-  if (req.isSuperAdmin !== true) {
-    return res.status(403).json({
-      successful: false,
-      msg: 'Only the superadministrator can create accounts',
-    });
-  }
-  if (Buffer.byteLength(value.password, 'utf8') > 72) {
-    return res.status(400).json({
-      successful: false,
-      msg: 'Password must be no more than 72 bytes',
-    });
-  }
-
-  try {
-    if (await findUserByEmail(value.email)) {
-      return res.status(409).json({
-        successful: false,
-        msg: 'An account with this email already exists',
-      });
-    }
-
-    const user = await Users.create({
-      name: value.name,
-      email: value.email,
-      pwd: await bcrypt.hash(value.password, passwordHashRounds),
-      isAdmin: true,
-    });
-
-    try {
-      await AdminAuditLog.create({
-        actorUser: req.userId,
-        action: 'user.created',
-        targetType: 'user',
-        targetId: String(user._id),
-        before: { exists: false },
-        after: { role: 'admin' },
-      });
-    } catch (auditError) {
-      console.error('Admin user creation audit write failed', {
-        actorUserId: String(req.userId),
-        targetUserId: String(user._id),
-        error: auditError.name || 'Error',
-      });
-      return res.status(500).json({
-        successful: false,
-        msg: 'The account was created, but its audit record could not be saved. Reload and verify the account.',
-      });
-    }
-
-    return res.status(201).json({
-      successful: true,
-      msg: 'User created successfully',
-      data: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: getUserRole(user),
-        isAdmin: user.isAdmin === true,
-        isSuperAdmin: user.isSuperAdmin === true,
-      },
-    });
-  } catch (createError) {
-    if (createError.code === 11000) {
-      return res.status(409).json({
-        successful: false,
-        msg: 'An account with this email already exists',
-      });
-    }
-    console.error('Admin user creation failed', { error: createError.name || 'Error' });
-    return res.status(500).json({
-      successful: false,
-      msg: 'Unable to create the account right now',
-    });
-  }
-}
 
 /**
  * @method GET
@@ -179,120 +81,6 @@ async function listUsers(req, res, searchOverride) {
 
 function getAllUsers(req, res) {
   return listUsers(req, res);
-}
-
-/**
- * @method PATCH
- * @description Updates a user's administrator role
- * @access Private (Superadministrator only)
- */
-async function updateUserRole(req, res) {
-  try {
-    if (req.isSuperAdmin !== true) {
-      return res.status(403).json({
-        successful: false,
-        msg: 'Only the superadministrator can change administrator roles',
-      });
-    }
-
-    const { id } = req.params;
-    if (!mongoose.isValidObjectId(id)) {
-      return res.status(400).json({ successful: false, msg: 'Invalid user ID' });
-    }
-    if (String(req.userId) === String(id)) {
-      return res.status(409).json({
-        successful: false,
-        msg: 'Another administrator must change your role',
-      });
-    }
-
-    const schema = Joi.object({
-      role: Joi.string().valid('admin', 'client').required(),
-    }).unknown(false);
-    const { error, value } = schema.validate(req.body, { abortEarly: true });
-    if (error) {
-      return res.status(400).json({
-        successful: false,
-        msg: error.details[0].message,
-      });
-    }
-
-    const currentUser = await Users.findById(id).select('isAdmin isSuperAdmin');
-    if (!currentUser) {
-      return res.status(404).json({ successful: false, msg: 'User not found' });
-    }
-    if (currentUser.isSuperAdmin === true) {
-      return res.status(409).json({
-        successful: false,
-        msg: 'The superadministrator role cannot be changed',
-      });
-    }
-
-    const nextIsAdmin = value.role === 'admin';
-    if (currentUser.isAdmin === nextIsAdmin) {
-      return res.status(200).json({
-        successful: true,
-        msg: 'User role is unchanged',
-        data: {
-          _id: currentUser._id,
-          role: getUserRole(currentUser),
-          isAdmin: currentUser.isAdmin,
-        },
-      });
-    }
-
-    const user = await Users.findOneAndUpdate(
-      {
-        _id: id,
-        isSuperAdmin: { $ne: true },
-        ...(currentUser.isAdmin === true ? { isAdmin: true } : { isAdmin: { $ne: true } }),
-      },
-      { isAdmin: nextIsAdmin },
-      {
-      new: true,
-      runValidators: true,
-      }
-    );
-    if (!user) {
-      return res.status(409).json({
-        successful: false,
-        msg: 'User role changed during this update. Reload and retry.',
-      });
-    }
-
-    try {
-      await AdminAuditLog.create({
-        actorUser: req.userId,
-        action: 'user.role.updated',
-        targetType: 'user',
-        targetId: String(user._id),
-        before: { role: getUserRole(currentUser) },
-        after: { role: getUserRole(user) },
-      });
-    } catch (auditError) {
-      console.error('Admin role change audit write failed', {
-        actorUserId: String(req.userId),
-        targetUserId: String(user._id),
-        error: auditError.name || 'Error',
-      });
-      return res.status(500).json({
-        successful: false,
-        msg: 'The role was changed, but its audit record could not be saved. Reload and verify the user.',
-      });
-    }
-
-    return res.status(200).json({
-      successful: true,
-      msg: 'User role updated successfully',
-      data: { _id: user._id, role: getUserRole(user), isAdmin: user.isAdmin },
-    });
-  } catch (error) {
-    console.error('Admin role update failed', { error: error.name || 'Error' });
-    return res.status(500).json({
-      successful: false,
-      msg: 'Unable to update user role right now',
-    });
-  }
 }
 
 /**
@@ -499,9 +287,7 @@ async function updateUserStatus(req, res) {
 }
 
 module.exports = {
-  createUser,
   getAllUsers,
-  updateUserRole,
   getMatchedUsers,
   filteredUsers,
   updateProfile,

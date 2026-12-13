@@ -45,15 +45,18 @@ Set `INITIAL_ADMIN_EMAIL` and `INITIAL_ADMIN_PASSWORD` in the API environment.
 On startup, the API creates that account as the single superadministrator if
 it does not exist. An existing administrator with that email is promoted to
 superadministrator; an existing customer account with that email causes
-startup to fail rather than being elevated. The superadministrator is hidden
-from the dashboard's user list, cannot be deleted or demoted there, and is the
-only account allowed to create or promote administrators. Administrators may
-manage customer accounts but cannot create accounts or edit another user's
-personal details. Customer accounts are created through guest registration;
-managed accounts can be suspended or reactivated, but not deleted. Passwords
-must be at least 12 characters and no more than 72 UTF-8 bytes. Keep these
-credentials private; the configured email and password also remain a
-dashboard login method.
+startup to fail rather than being elevated. This environment bootstrap is the
+only exception to immutable account roles. The superadministrator is hidden
+from the dashboard's user list and cannot be deleted or demoted there. Only
+the superadministrator can create administrator accounts through the separate
+`POST /api/admin/admins` endpoint. Account roles are immutable after creation:
+there is no endpoint to promote a customer or demote an administrator.
+Administrators may manage customer accounts but cannot create accounts or edit
+another user's personal details. Customer accounts are created through guest
+registration; managed accounts can be suspended or reactivated, but not
+deleted. Passwords must be at least 12 characters and no more than 72 UTF-8
+bytes. Keep these credentials private; the configured email and password also
+remain a dashboard login method.
 
 Users can update their own name, phone, address, and governorate through the
 authenticated profile endpoint. The API does not expose an administrator route
@@ -95,7 +98,7 @@ Existing admin routes are:
 - Category management: `GET /api/categories/admin/all` lists all categories for administrators; `POST /api/categories`, `PATCH /api/categories/:id`, and `DELETE /api/categories/:id` manage categories. Disabled categories are hidden from public category and product listings.
 - Contact management: `GET /api/contact`, `GET /api/contact/new`, `GET /api/contact/search/:search`, `GET /api/contact/read`, `GET /api/contact/:id` (mark as read), and `DELETE /api/contact/:id`. Creating a contact message is public.
 - Order management: `GET /api/orders`, `PATCH /api/orders/:id`, and `DELETE /api/orders/:id`. Creating an order uses the rate-limited, customer-authenticated `POST /api/orders`; owner-only tracking uses `GET /api/orders/track/:orderId`. The capability-key guest tracking route is retained for legacy orders only.
-- User management: `GET /api/users`, `GET /api/users/search/:search`, and `GET /api/users/filter` support role/status filtering; `POST /api/users` is superadmin-only and creates administrator accounts only; `PATCH /api/users/:id/role` is superadmin-only; and `PATCH /api/users/:id/status` lets administrators suspend/reactivate customers (only the superadmin can change another administrator's status). There is no user deletion route. Client accounts are created through public guest registration, not by administrators. Profile edits remain self-service only.
+- User management: `GET /api/users`, `GET /api/users/search/:search`, and `GET /api/users/filter` support role/status filtering; `PATCH /api/users/:id/status` lets administrators suspend/reactivate customers (only the superadmin can change another administrator's status). There is no user creation or role-change route. `POST /api/admin/admins` is a separate superadmin-only endpoint for creating administrator accounts. There is no user deletion route. Client accounts are created through public guest registration, not by administrators. Profile edits remain self-service only.
 
 List endpoints for products, orders, users, and contact messages accept `page` and `limit` query parameters. The default page size is 25 and the maximum is 100; responses retain their `data` array and include `pagination: { page, limit, hasMore }`. Product listing/category endpoints and contact listings accept `search`; contact listings also accept `status=all|unread|read` and `sort=newest|oldest` (defaults: `all` and `newest`). User listings accept `roleFilter=all|admin|client` and `statusFilter=all|active|suspended`. Search terms are escaped and limited to 100 characters. Dashboard catalog pages fetch bounded pages until all products are loaded; storefront lists remain paginated. MongoDB indexes support the list filters/sorts; verify actual query plans and latency against production-like data before release.
 

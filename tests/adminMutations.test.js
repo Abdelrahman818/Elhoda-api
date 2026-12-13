@@ -5,11 +5,8 @@ const Orders = require('../models/Orders');
 const Users = require('../models/Users');
 const AdminAuditLog = require('../models/AdminAuditLog');
 const { updateOrder } = require('../controllers/orderController');
-const {
-  createUser,
-  updateUserRole,
-  updateUserStatus,
-} = require('../controllers/usersController');
+const { createAdminAccount } = require('../controllers/adminAccountController');
+const { updateUserStatus } = require('../controllers/usersController');
 
 const actorId = '507f1f77bcf86cd799439011';
 const targetId = '507f1f77bcf86cd799439012';
@@ -29,7 +26,7 @@ function makeResponse() {
   };
 }
 
-test('superadmin account creation hashes passwords, assigns the admin role, and writes an audit record', async (t) => {
+test('superadmin creates admin accounts through the dedicated endpoint', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
   const originalAuditCreate = AdminAuditLog.create;
@@ -57,14 +54,13 @@ test('superadmin account creation hashes passwords, assigns the admin role, and 
   };
 
   const res = makeResponse();
-  await createUser({
+  await createAdminAccount({
     userId: actorId,
     isSuperAdmin: true,
     body: {
       name: '  New administrator  ',
       email: 'New+Admin@Example.test',
       password: 'secure-password-1',
-      role: 'admin',
     },
   }, res);
 
@@ -83,7 +79,7 @@ test('superadmin account creation hashes passwords, assigns the admin role, and 
   });
   assert.deepEqual(auditEntries, [{
     actorUser: actorId,
-    action: 'user.created',
+    action: 'admin.created',
     targetType: 'user',
     targetId,
     before: { exists: false },
@@ -93,7 +89,7 @@ test('superadmin account creation hashes passwords, assigns the admin role, and 
   assert.equal(auditDocument.validateSync(), undefined);
 });
 
-test('admin account creation rejects invalid roles, extra fields, oversized passwords, and duplicate emails', async (t) => {
+test('admin account creation rejects role changes, extra fields, oversized passwords, and duplicates', async (t) => {
   const originalFindOne = Users.findOne;
   const originalCreate = Users.create;
   t.after(() => {
@@ -108,7 +104,7 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
   };
   Users.findOne = async () => null;
   const invalidRole = makeResponse();
-  await createUser({
+  await createAdminAccount({
     body: {
       name: 'New user',
       email: 'new@example.test',
@@ -119,7 +115,7 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
   assert.equal(invalidRole.statusCode, 400);
 
   const extraField = makeResponse();
-  await createUser({
+  await createAdminAccount({
     body: {
       name: 'New user',
       email: 'new@example.test',
@@ -131,13 +127,12 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
   assert.equal(extraField.statusCode, 400);
 
   const oversizedPassword = makeResponse();
-  await createUser({
+  await createAdminAccount({
     isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'é'.repeat(37),
-      role: 'admin',
     },
   }, oversizedPassword);
   assert.equal(oversizedPassword.statusCode, 400);
@@ -145,26 +140,24 @@ test('admin account creation rejects invalid roles, extra fields, oversized pass
 
   Users.findOne = async () => ({ _id: targetId });
   const duplicate = makeResponse();
-  await createUser({
+  await createAdminAccount({
     isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      role: 'admin',
     },
   }, duplicate);
   assert.equal(duplicate.statusCode, 409);
   assert.equal(createCalls, 0);
 
   const forbiddenAdmin = makeResponse();
-  await createUser({
+  await createAdminAccount({
     isSuperAdmin: false,
     body: {
       name: 'New administrator',
       email: 'other-admin@example.test',
       password: 'secure-password-1',
-      role: 'admin',
     },
   }, forbiddenAdmin);
   assert.equal(forbiddenAdmin.statusCode, 403);
@@ -193,88 +186,18 @@ test('admin account creation reports an audit failure after the account is saved
   });
 
   const res = makeResponse();
-  await createUser({
+  await createAdminAccount({
     userId: actorId,
     isSuperAdmin: true,
     body: {
       name: 'New user',
       email: 'new@example.test',
       password: 'secure-password-1',
-      role: 'admin',
     },
   }, res);
 
   assert.equal(res.statusCode, 500);
-  assert.match(res.body.msg, /account was created/i);
-});
-
-test('role changes use a separate endpoint and create an audit record', async (t) => {
-  const originalFindById = Users.findById;
-  const originalFindOneAndUpdate = Users.findOneAndUpdate;
-  const originalAuditCreate = AdminAuditLog.create;
-  const auditEntries = [];
-  t.after(() => {
-    Users.findById = originalFindById;
-    Users.findOneAndUpdate = originalFindOneAndUpdate;
-    AdminAuditLog.create = originalAuditCreate;
-  });
-
-  Users.findById = () => ({
-    select(fields) {
-      assert.equal(fields, 'isAdmin isSuperAdmin');
-      return Promise.resolve({ _id: targetId, isAdmin: false, isSuperAdmin: false });
-    },
-  });
-  Users.findOneAndUpdate = async (...args) => {
-    assert.deepEqual(args[0], {
-      _id: targetId,
-      isSuperAdmin: { $ne: true },
-      isAdmin: { $ne: true },
-    });
-    assert.deepEqual(args[1], { isAdmin: true });
-    assert.deepEqual(args[2], { new: true, runValidators: true });
-    return { _id: targetId, isAdmin: true };
-  };
-  AdminAuditLog.create = async (entry) => {
-    auditEntries.push(entry);
-    return entry;
-  };
-
-  const res = makeResponse();
-  await updateUserRole({
-    userId: actorId,
-    isSuperAdmin: true,
-    params: { id: targetId },
-    body: { role: 'admin' },
-  }, res);
-
-  assert.equal(res.statusCode, 200);
-  assert.deepEqual(auditEntries, [{
-    actorUser: actorId,
-    action: 'user.role.updated',
-    targetType: 'user',
-    targetId,
-    before: { role: 'client' },
-    after: { role: 'admin' },
-  }]);
-
-  const selfChange = makeResponse();
-  await updateUserRole({
-    userId: actorId,
-    isSuperAdmin: true,
-    params: { id: actorId },
-    body: { role: 'client' },
-  }, selfChange);
-  assert.equal(selfChange.statusCode, 409);
-
-  const unexpectedField = makeResponse();
-  await updateUserRole({
-    userId: actorId,
-    isSuperAdmin: true,
-    params: { id: targetId },
-    body: { role: 'admin', authVersion: 99 },
-  }, unexpectedField);
-  assert.equal(unexpectedField.statusCode, 400);
+  assert.match(res.body.msg, /administrator account was created/i);
 });
 
 test('users can only be suspended or reactivated, with role and self-protection', async (t) => {

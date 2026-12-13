@@ -6,6 +6,7 @@ const Products = require('../models/Products');
 const Users = require('../models/Users');
 const Contacts = require('../models/Contact');
 const usersRouter = require('../routes/users');
+const adminRouter = require('../routes/admin');
 const {
   getAllUsers,
   getMatchedUsers,
@@ -55,23 +56,27 @@ function mockResponse() {
   };
 }
 
-test('user profile updates are self-only and role changes are superadmin-only', () => {
+test('admin account creation is separate and user role transitions have no route', () => {
   const routes = usersRouter.stack.map((layer) => layer.route).filter(Boolean);
   assert.equal(
     routes.some((route) => route.path === '/:id' && route.methods.delete),
     false,
   );
-  const createRoute = routes.find((route) => route.path === '/' && route.methods.post);
-  assert.equal(createRoute.stack[0].name, 'verifySuperAdmin');
+  assert.equal(routes.some((route) => route.path === '/' && route.methods.post), false);
+  assert.equal(routes.some((route) => route.path === '/:id/role' && route.methods.patch), false);
+
+  const adminCreateRoute = adminRouter.stack
+    .map((layer) => layer.route)
+    .find((route) => route?.path === '/admins' && route.methods.post);
+  assert.deepEqual(adminCreateRoute.stack.map((handler) => handler.name), [
+    'verifySuperAdmin',
+    'createAdminAccount',
+  ]);
+
   const profileRoute = routes.find((route) => route.path === '/profile');
   assert.deepEqual(profileRoute.stack.map((handler) => handler.name), [
     'authorizingUser',
     'updateProfile',
-  ]);
-  const roleRoute = routes.find((route) => route.path === '/:id/role');
-  assert.deepEqual(roleRoute.stack.map((handler) => handler.name), [
-    'verifySuperAdmin',
-    'updateUserRole',
   ]);
   const statusRoute = routes.find((route) => route.path === '/:id/status');
   assert.deepEqual(statusRoute.stack.map((handler) => handler.name), [
