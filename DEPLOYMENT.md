@@ -12,6 +12,10 @@ Do not treat a successful build as production readiness. Complete and verify eac
 
 Use Node.js 24.x for the API and Node.js 20.9 or newer for the Next.js frontend build/runtime. The API pins 24.x in `package.json`.
 
+### Local API environment
+
+The API and its database/index, image-migration, and local-seed scripts load `.env.local` before `.env`. Existing process environment variables take precedence, and values in `.env.local` take precedence over `.env`. Copy `.env.local.example` to `.env.local`, then replace the local secret and configure credentials for any external services you use. `.env.local` is ignored by Git; do not commit real credentials. Production should use the hosting provider's protected environment settings.
+
 Configure these variables in the **API host's protected environment settings**:
 
 | Variable | Required | Notes |

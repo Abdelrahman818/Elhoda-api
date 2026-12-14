@@ -1,4 +1,4 @@
-require('dotenv').config({ path: require('path').resolve(__dirname, '..', '.env') });
+require('../config/loadEnvironment')();
 
 const mongoose = require('mongoose');
 const { connectToDatabase, ensureDatabaseIndexes } = require('../config/database');

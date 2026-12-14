@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('../config/loadEnvironment')();
 
 const mongoose = require('mongoose');
 const Categories = require('../models/Categories');

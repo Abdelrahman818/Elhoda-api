@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('./config/loadEnvironment')();
 
 const { validateRuntimeEnvironment } = require('./config/runtime');
 const runtime = validateRuntimeEnvironment();
