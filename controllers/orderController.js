@@ -4,6 +4,7 @@ const Products = require('../models/Products');
 const Categories = require('../models/Categories');
 const ShippingRates = require('../models/ShippingRates');
 const AdminAuditLog = require('../models/AdminAuditLog');
+const { getProductPrice } = require('../utils/productPricing');
 const Joi = require('joi');
 const mongoose = require('mongoose');
 const {
@@ -113,7 +114,7 @@ async function createOrder(req, res) {
       }
       if (
         (item.color && product.colors?.length && !product.colors.includes(item.color)) ||
-        (item.size && product.size?.length && !product.size.includes(item.size))
+        (product.size?.length && (!item.size || !product.size.includes(item.size)))
       ) {
         return res.status(400).json({
           successful: false,
@@ -121,7 +122,7 @@ async function createOrder(req, res) {
         });
       }
 
-      const price = product.salePrice ?? product.price;
+      const price = getProductPrice(product, item.size);
       if (!Number.isFinite(price) || price < 0) {
         throw new Error(`Product ${product._id} has invalid catalog pricing`);
       }

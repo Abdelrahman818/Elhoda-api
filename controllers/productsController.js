@@ -34,6 +34,52 @@ function parseOptionalArray(value) {
   }
 }
 
+function parseSizePricing(sizes, sizePrices, defaultSize, basePrice) {
+  if (!sizes.length) return { sizePrices: [], defaultSize: undefined };
+
+  const parsedPrices = sizePrices === undefined || sizePrices === ''
+    ? sizes.map((size) => ({ size, price: Number(basePrice) }))
+    : parseArray(sizePrices, 'sizePrices');
+  const bySize = new Map();
+  for (const item of parsedPrices) {
+    if (
+      !item ||
+      typeof item.size !== 'string' ||
+      !sizes.includes(item.size) ||
+      bySize.has(item.size) ||
+      typeof item.price !== 'number' ||
+      !Number.isFinite(item.price) ||
+      item.price < 0
+    ) {
+      const error = new Error('Each size must have exactly one valid non-negative price');
+      error.statusCode = 400;
+      throw error;
+    }
+    bySize.set(item.size, Number(item.price));
+  }
+  if (bySize.size !== sizes.length) {
+    const error = new Error('A price is required for every product size');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  const selectedDefault = defaultSize || (
+    sizePrices === undefined || sizePrices === '' || sizes.length === 1
+      ? sizes[0]
+      : undefined
+  );
+  if (!selectedDefault || !sizes.includes(selectedDefault)) {
+    const error = new Error('Select a valid default size');
+    error.statusCode = 400;
+    throw error;
+  }
+
+  return {
+    sizePrices: sizes.map((size) => ({ size, price: bySize.get(size) })),
+    defaultSize: selectedDefault,
+  };
+}
+
 function getAlignedPublicIds(product) {
   const imageCount = product.images?.length || 0;
   return Array.from({ length: imageCount }, (_, index) => product.imagePublicIds?.[index] || null);
@@ -143,18 +189,25 @@ async function getProductById(req, res) {
 async function addProduct(req, res) {
   let uploadedImages = [];
   try {
-    const { title, desc, category, price, sizes, colors, isFeatured } = req.body;
+    const {
+      title, desc, category, price, sizes, sizePrices, defaultSize, colors, isFeatured,
+    } = req.body;
     const sizesArr = parseArray(sizes, 'sizes');
     const colorsArr = parseArray(colors, 'colors');
+    const pricing = parseSizePricing(sizesArr, sizePrices, defaultSize, price);
+    const defaultPrice = pricing.defaultSize
+      ? pricing.sizePrices.find((item) => item.size === pricing.defaultSize).price
+      : Number(price);
 
     uploadedImages = await uploadImages(req.files || [], 'elhoda/products');
     const newProduct = new Products({
       title,
       desc,
       category,
-      price,
-      salePrice: price,
+      price: defaultPrice,
+      salePrice: defaultPrice,
       size: sizesArr,
+      ...pricing,
       colors: colorsArr,
       images: uploadedImages.map((image) => image.url),
       imagePublicIds: uploadedImages.map((image) => image.publicId),
@@ -192,7 +245,10 @@ async function updateProduct(req, res) {
   let uploadedImages = [];
   try {
     const { id } = req.params;
-    const { stock, isActive, title, desc, category, price, sizes, colors, isFeatured } = req.body;
+    const {
+      stock, isActive, title, desc, category, price, sizes, sizePrices, defaultSize,
+      colors, isFeatured,
+    } = req.body;
     const product = await Products.findById(id);
 
     if (!product) {
@@ -242,7 +298,27 @@ async function updateProduct(req, res) {
 
     const parsedSizes = parseOptionalArray(sizes);
     const parsedColors = parseOptionalArray(colors);
-    if (parsedSizes) product.size = parsedSizes;
+    if (parsedSizes) {
+      const pricing = parseSizePricing(
+        parsedSizes,
+        sizePrices,
+        defaultSize,
+        price !== undefined ? price : product.price
+      );
+      product.size = parsedSizes;
+      product.sizePrices = pricing.sizePrices;
+      product.defaultSize = pricing.defaultSize;
+      if (pricing.defaultSize) {
+        product.price = pricing.sizePrices.find(
+          (item) => item.size === pricing.defaultSize
+        ).price;
+        product.salePrice = product.price;
+      }
+    } else if (sizePrices !== undefined || defaultSize !== undefined) {
+      const error = new Error('Sizes are required to update size pricing');
+      error.statusCode = 400;
+      throw error;
+    }
     if (parsedColors) product.colors = parsedColors;
 
     if (incomingFiles.length > 0) {

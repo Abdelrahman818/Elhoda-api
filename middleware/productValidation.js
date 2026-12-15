@@ -9,6 +9,8 @@ function productValidation(req, res, next) {
       price: Joi.number().required(),
       salePrice: Joi.number().optional(),
       sizes: Joi.string().required(), // JSON string from frontend
+      sizePrices: Joi.string().optional(), // JSON string from frontend
+      defaultSize: Joi.string().allow('').optional(),
       colors: Joi.string().optional(), // JSON string from frontend
       isFeatured: Joi.any().optional(),
       stock: Joi.any().optional().default(true),

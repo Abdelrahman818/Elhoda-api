@@ -157,6 +157,48 @@ test('adding a cart item validates the product and saves the authenticated user 
   assert.equal(cart.saved, true);
 });
 
+test('cart additions require a valid size when the product has size-based pricing', async (t) => {
+  const originalFindOne = Cart.findOne;
+  const originalFindById = Products.findById;
+  t.after(() => {
+    Cart.findOne = originalFindOne;
+    Products.findById = originalFindById;
+  });
+  let cartLookupCount = 0;
+  Cart.findOne = async () => {
+    cartLookupCount += 1;
+    return { items: [], save: async () => {} };
+  };
+  Products.findById = async () => ({
+    stock: true,
+    colors: [],
+    size: ['M', 'L'],
+    sizePrices: [
+      { size: 'M', price: 100 },
+      { size: 'L', price: 150 },
+    ],
+    defaultSize: 'L',
+  });
+
+  for (const size of [undefined, 'XL']) {
+    const res = makeResponse();
+    await addItemToCart({
+      userId: 'user-id',
+      body: { productId: '507f1f77bcf86cd799439011', quantity: 1, size },
+    }, res);
+    assert.equal(res.statusCode, 400);
+  }
+  assert.equal(cartLookupCount, 0);
+
+  const res = makeResponse();
+  await addItemToCart({
+    userId: 'user-id',
+    body: { productId: '507f1f77bcf86cd799439011', quantity: 1, size: 'M' },
+  }, res);
+  assert.equal(res.statusCode, 201);
+  assert.equal(cartLookupCount, 1);
+});
+
 test('cart quantity updates reject fractional and out-of-range values before querying MongoDB', async () => {
   const originalFindOneAndUpdate = Cart.findOneAndUpdate;
   let queryCount = 0;

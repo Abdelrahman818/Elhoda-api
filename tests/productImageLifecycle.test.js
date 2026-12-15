@@ -110,7 +110,7 @@ test('admin upload middleware rejects unauthenticated product uploads before cal
   assert.equal(nextCalled, false);
 });
 
-test('creates products with Cloudinary URLs while preserving the image response shape', async (t) => {
+test('creates size-priced products with Cloudinary URLs and preserves the image response shape', async (t) => {
   let savedProduct;
   restoreMethod(t, Products.prototype, 'save', async function save() {
     savedProduct = this;
@@ -128,7 +128,9 @@ test('creates products with Cloudinary URLs while preserving the image response 
       desc: 'Description',
       category: 'Test',
       price: '25',
-      sizes: '[]',
+      sizes: '["M","L"]',
+      sizePrices: '[{"size":"M","price":25},{"size":"L","price":40}]',
+      defaultSize: 'L',
       colors: '[]',
       isFeatured: 'true',
     },
@@ -139,6 +141,12 @@ test('creates products with Cloudinary URLs while preserving the image response 
   assert.deepEqual(res.body.data, ['https://res.cloudinary.com/test/product.jpg']);
   assert.deepEqual(savedProduct.images, res.body.data);
   assert.deepEqual(savedProduct.imagePublicIds, ['elhoda/products/product']);
+  assert.equal(savedProduct.price, 40);
+  assert.equal(savedProduct.defaultSize, 'L');
+  assert.deepEqual(savedProduct.sizePrices.map(({ size, price }) => ({ size, price })), [
+    { size: 'M', price: 25 },
+    { size: 'L', price: 40 },
+  ]);
 });
 
 test('admin product updates accept only explicit enabled and stock flags', async (t) => {

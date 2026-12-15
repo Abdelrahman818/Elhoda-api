@@ -100,7 +100,12 @@ function mockCatalog(t, { available = true } = {}) {
     stock: true,
     isActive: true,
     colors: ['Black'],
-    size: ['M'],
+    size: ['M', 'L'],
+    sizePrices: [
+      { size: 'M', price: 15 },
+      { size: 'L', price: 35 },
+    ],
+    defaultSize: 'L',
     }] : [];
   };
   Categories.find = () => ({

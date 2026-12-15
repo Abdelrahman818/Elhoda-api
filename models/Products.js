@@ -19,6 +19,11 @@ const schema = mongoose.Schema({
     default: false,
   },
   size: [String],
+  sizePrices: [{
+    size: String,
+    price: Number,
+  }],
+  defaultSize: String,
   colors: [String],
   images: [String],
   imagePublicIds: {

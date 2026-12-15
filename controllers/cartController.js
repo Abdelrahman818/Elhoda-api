@@ -1,5 +1,6 @@
 const Cart = require('../models/Cart');
 const Products = require('../models/Products');
+const { getProductPrice } = require('../utils/productPricing');
 
 /**
  * @method GET
@@ -28,6 +29,8 @@ async function getUserCart(req, res) {
           title: product.title,
           price: product.price,
           salePrice: product.salePrice,
+          ...(product.sizePrices?.length ? { sizePrices: product.sizePrices } : {}),
+          ...(product.defaultSize ? { defaultSize: product.defaultSize } : {}),
           image: product.images && product.images[0] ? product.images[0] : '',
           quantity: parseInt(item.quantity) || 1,
           color: item.color || null,
@@ -69,11 +72,17 @@ async function addItemToCart(req, res) {
     }
     if (
       (color && product.colors?.length && !product.colors.includes(color)) ||
-      (size && product.size?.length && !product.size.includes(size))
+      (product.size?.length && (!size || !product.size.includes(size)))
     ) {
       return res.status(400).json({
         successful: false,
         msg: 'A selected product option is unavailable',
+      });
+    }
+    if (product.size?.length && !Number.isFinite(getProductPrice(product, size))) {
+      return res.status(400).json({
+        successful: false,
+        msg: 'A price is not configured for the selected size',
       });
     }
 
